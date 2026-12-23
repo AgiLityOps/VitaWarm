@@ -1,8 +1,6 @@
 # VitaWarm
 
-**VitaWarm** is an **f.lux-like warm color temperature plugin** for the PlayStation Vita and a **replacement for Vitabright**. 
-
-It combines a hardware warm color filter with Vitabright's LCD features
+**VitaWarm** is an **f.lux-like warm color temperature plugin** for the PlayStation Vita and a **includes features from Vitabright**. 
 
 > [!WARNING]
 >
