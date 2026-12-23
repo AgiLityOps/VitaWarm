@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  VitaWarm v1.2 Quick Menu rows.
+
+  Row 1 follows PSVshellPlus / Caffeine header layout: 80x80 icon texture,
+  title at x=44, native checkbox on the right.
+  Row 2 follows the PSVshellPlus CPU/GPU stepper: 48x48 - / + buttons,
+  label at x=44, value at x=198, up button at x=330.
+
+  Every resource and widget id uses the vitawarm_ prefix.
+-->
+<resource version="0.1" type="normal" id="vitawarm_ui">
+    <pagetable/>
+
+    <templatetable>
+        <template fast_open="1" id="vitawarm_template">
+            <group id="vitawarm_row">
+                <layout_hint size="728, 70, 0"/>
+
+                <plane style="vitawarm_style_icon" texture="vitawarm_texture_logo">
+                    <layout_hint anchor="1, 4" pos="0, 0" size="80, 80"/>
+                </plane>
+
+                <text style="vitawarm_style_title" id="vitawarm_title">
+                    <layout_hint align="1, 0" adjust="2, 2" anchor="1, 4" pos="44, 0"/>
+                </text>
+
+                <check_box id="vitawarm_toggle">
+                    <layout_hint align="2, 0" size="46, 46" anchor="2, 4" pos="7, 0"/>
+                </check_box>
+            </group>
+
+            <group id="vitawarm_kelvin_row">
+                <layout_hint size="728, 70, 0"/>
+
+                <text style="vitawarm_style_title" id="vitawarm_temp_label">
+                    <layout_hint align="1, 0" adjust="2, 2" anchor="1, 4" pos="44, 0"/>
+                </text>
+
+                <button style="_common_default_style_button" id="vitawarm_kelvin_down">
+                    <layout_hint align="1, 0" size="48, 48" anchor="1, 4" pos="130, 0"/>
+                </button>
+
+                <!--
+                  Minus button occupies [130, 178]. Plus button occupies [330, 378].
+                  The gap is [178, 330], width 152, midpoint x=254.
+                  The readout spans that gap and centers its glyphs in it.
+                  ScePaf TextLayoutAlignX_Center is 1; 2 is Right.
+                -->
+                <text style="vitawarm_style_kelvin" id="vitawarm_kelvin_value">
+                    <layout_hint align="1, 0" adjust="0, 2" anchor="1, 4" pos="178, 0" size="152, 0"/>
+                </text>
+
+                <button style="_common_default_style_button" id="vitawarm_kelvin_up">
+                    <layout_hint align="1, 0" size="48, 48" anchor="1, 4" pos="330, 0"/>
+                </button>
+            </group>
+        </template>
+    </templatetable>
+
+    <styletable>
+        <style_plane color="1,1,1,1" planeobj="vitawarm_icon_obj" id="vitawarm_style_icon">
+            <planeobj scale_mode_x="1" scale_mode_y="1" id="vitawarm_icon_obj"/>
+        </style_plane>
+
+        <style_text textobj="vitawarm_title_obj" id="vitawarm_style_title">
+            <textobj font_size="24" bold="1" max_line_count="1" align_x="0" align_y="0" text_align="0"
+                     color="1,1,1,1" id="vitawarm_title_obj"/>
+        </style_text>
+
+        <style_text textobj="vitawarm_kelvin_obj" id="vitawarm_style_kelvin">
+            <textobj font_size="24" bold="1" max_line_count="1" align_x="1" align_y="1" text_align="1"
+                     color="1,1,1,1" id="vitawarm_kelvin_obj"/>
+        </style_text>
+    </styletable>
+
+    <stringtable/>
+
+    <texturetable>
+        <texture src="texture/vitawarm_logo.png" id="vitawarm_texture_logo" type="texture/png"/>
+    </texturetable>
+</resource>

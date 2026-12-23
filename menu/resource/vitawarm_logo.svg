@@ -1,0 +1,17 @@
+<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <linearGradient gradientUnits="userSpaceOnUse" id="amber" x1="50" y1="30" x2="50" y2="64"><stop offset="0" stop-color="#FFD27A"/><stop offset="0.55" stop-color="#FFAA3B"/><stop offset="1" stop-color="#F27A1A"/></linearGradient>
+  <linearGradient gradientUnits="userSpaceOnUse" id="bar" x1="10" y1="0" x2="90" y2="0"><stop offset="0" stop-color="#F08A24"/><stop offset="0.5" stop-color="#FFC56A"/><stop offset="1" stop-color="#F08A24"/></linearGradient>
+  <linearGradient gradientUnits="userSpaceOnUse" id="ray" x1="0" y1="0" x2="100" y2="100"><stop offset="0" stop-color="#FFC25E"/><stop offset="1" stop-color="#F58A22"/></linearGradient>
+  <clipPath id="upperHalf"><rect x="0" y="0" width="100" height="62"/></clipPath>
+</defs>
+<g clip-path="url(#upperHalf)"><circle cx="50" cy="62" r="27" fill="url(#amber)"/></g>
+<rect x="10" y="69" width="80" height="8" rx="4" fill="url(#bar)"/>
+<g stroke="url(#ray)" stroke-width="6.5" stroke-linecap="round">
+  <line x1="17.189" y1="51.339" x2="7.202" y2="48.094"/>
+  <line x1="29.721" y1="34.089" x2="23.550" y2="25.594"/>
+  <line x1="50.000" y1="27.500" x2="50.000" y2="17.000"/>
+  <line x1="70.279" y1="34.089" x2="76.450" y2="25.594"/>
+  <line x1="82.811" y1="51.339" x2="92.798" y2="48.094"/>
+</g>
+</svg>

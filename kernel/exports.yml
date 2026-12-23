@@ -1,0 +1,18 @@
+VitaWarm:
+  attributes: 0
+  process_image: false
+  imagemodule: false
+  version:
+    major: 1
+    minor: 5
+  main:
+    start: module_start
+    stop: module_stop
+  libraries:
+    VitaWarmKernel:
+      syscall: true
+      functions:
+        - vitawarmGetEnabled
+        - vitawarmSetEnabled
+        - vitawarmGetKelvin
+        - vitawarmSetKelvin

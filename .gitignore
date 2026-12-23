@@ -1,0 +1,11 @@
+build/
+*.o
+*.elf
+*.velf
+*.skprx
+*.suprx
+*.a
+!menu/lib/libVitaWarmKernel_stub.a
+*.bin
+*.log
+.DS_Store
