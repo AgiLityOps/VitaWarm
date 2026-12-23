@@ -10,7 +10,7 @@ It combines a hardware warm color filter with Vitabright's LCD features
 >
 > **Please use it at your own risk with other Models and Firmwares**
 >
-> **If the console does not boot normally:** hold **L** while powering on. taiHEN then skips all plugins for that boot, and you can remove VitaWarm from `ur0:tai/config.txt`.
+> If the console does not boot normally: hold **L** while powering on. taiHEN then skips all plugins for that boot, and you can remove VitaWarm from `ur0:tai/config.txt`.
 
 ## Features
 
