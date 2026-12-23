@@ -1,8 +1,10 @@
 # VitaWarm
 
-**VitaWarm** is an **f.lux-like warm color temperature plugin** for the PlayStation Vita and a **replacement for Vitabright**. It combines a hardware warm color filter (including a pure **Red Light** mode), controlled from a native Quick Menu widget, with Vitabright's LCD lower-brightness features for the PS Vita Slim, all in one plugin pair.
+**VitaWarm** is an **f.lux-like warm color temperature plugin** for the PlayStation Vita and a **replacement for Vitabright**. 
 
-It is made of two taiHEN plugins:
+It combines a hardware warm color filter, controlled from a native Quick Menu widget, with Vitabright's LCD lower-brightness features
+
+It is made of two taiHEN plugins one for adding the functions and one for adding the widget in quick menu:
 
 - `VitaWarm-v1.5.skprx`: the `*KERNEL` plugin that applies the warm filter and the LCD brightness features.
 - `VitaWarmMenu-v1.5.suprx`: the `*main` plugin that adds the VitaWarm widget to the PS Vita Quick Menu.
@@ -14,9 +16,9 @@ It is made of two taiHEN plugins:
 > [!WARNING]
 > **Hardware and firmware compatibility**
 >
-> VitaWarm v1.5 has **only been tested on a PS Vita 2000 (Slim, LCD) running firmware 3.65 HENkaku/Ensō (version-spoofed to 3.74)**.
+> VitaWarm v1.5 has **only been tested on a PS Vita 2000 (Slim, LCD) running firmware 3.65 **.
 >
-> It has **not** been tested on the PS Vita 1000 (OLED), the PlayStation TV, or any other firmware version. This is a kernel plugin that writes display-controller (IFTU) registers directly and patches the LCD brightness table inside `SceLcd` in RAM. **Use it at your own risk.**
+> It has **not** been tested on the PS Vita Models or Firwares**Please use it at your own risk.**
 >
 > **If the console does not boot normally:** hold **L** while powering on. taiHEN then skips all plugins for that boot, and you can remove VitaWarm from `ur0:tai/config.txt`.
 
