@@ -7,9 +7,8 @@ It combines a hardware warm color filter with Vitabright's LCD lower-brightness 
 ---
 
 > [!WARNING]
-> **Hardware and firmware compatibility**
 >
-> VitaWarm v1.5 has **only been tested on a PS Vita 2000 (Slim, LCD) running firmware 3.65 **.
+> VitaWarm v1.5 has **only been tested on a PS Vita 2000 (Slim, LCD) running firmware 3.65**.
 >
 > It has **not** been tested on other PS Vita Models or Firwares**Please use it at your own risk.**
 >
