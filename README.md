@@ -4,7 +4,7 @@
 
 > [!WARNING]
 >
-> VitaWarm has **only been tested on a PS Vita 2000 (Slim, LCD) running firmware 3.65**.
+> VitaWarm has **only been tested on a PS Vita 2000 (Slim, LCD) running firmware 3.65 HENkaku/Enso**.
 >
 > **Please use it at your own risk with other Models and Firmwares**
 >
