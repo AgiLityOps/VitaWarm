@@ -6,8 +6,6 @@ It combines a hardware warm color filter with Vitabright's LCD lower-brightness 
 
 ---
 
-## Warning
-
 > [!WARNING]
 > **Hardware and firmware compatibility**
 >
