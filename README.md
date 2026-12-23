@@ -23,6 +23,13 @@ It combines a hardware warm color filter with Vitabright's LCD features
 - Idle-dim protection (from Vitabright)
 - 100% max brightness unlock (from Vitabright)
 
+<p align="center">
+  <img src="images/vitawarm-off-6300k.png" width="24%" alt="6300K" />
+  <img src="images/vitawarm-on-2700k.png" width="24%" alt="2700K" />
+  <img src="images/vitawarm-on-1900k.png" width="24%" alt="1900K" />
+  <img src="images/vitawarm-on-red-light.png" width="24%" alt="Red Light" />
+</p>
+
 ## Installation & Guide
 
 ### Install
