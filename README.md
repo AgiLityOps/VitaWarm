@@ -11,7 +11,7 @@ It combines a hardware warm color filter with Vitabright's LCD lower-brightness 
 >
 > VitaWarm v1.5 has **only been tested on a PS Vita 2000 (Slim, LCD) running firmware 3.65 **.
 >
-> It has **not** been tested on the PS Vita Models or Firwares**Please use it at your own risk.**
+> It has **not** been tested on other PS Vita Models or Firwares**Please use it at your own risk.**
 >
 > **If the console does not boot normally:** hold **L** while powering on. taiHEN then skips all plugins for that boot, and you can remove VitaWarm from `ur0:tai/config.txt`.
 
