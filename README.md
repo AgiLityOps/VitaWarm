@@ -4,8 +4,6 @@
 
 It combines a hardware warm color filter with Vitabright's LCD features
 
----
-
 > [!WARNING]
 >
 > VitaWarm has **only been tested on a PS Vita 2000 (Slim, LCD) running firmware 3.65**.
@@ -13,8 +11,6 @@ It combines a hardware warm color filter with Vitabright's LCD features
 > It has **not** been tested on other PS Vita Models or Firwares**Please use it at your own risk.**
 >
 > **If the console does not boot normally:** hold **L** while powering on. taiHEN then skips all plugins for that boot, and you can remove VitaWarm from `ur0:tai/config.txt`.
-
----
 
 ## Features
 
@@ -26,8 +22,6 @@ It combines a hardware warm color filter with Vitabright's LCD features
 - Lower LCD minimum brightness on Vita Slim (from Vitabright)
 - Idle-dim protection (from Vitabright)
 - 100% max brightness unlock (from Vitabright)
-
----
 
 ## Installation & Guide
 
@@ -82,8 +76,6 @@ ur0:tai/VitaWarmMenu-v1.5.suprx
 - **If the console does not boot normally:** hold **L** while powering on to disable taiHEN plugins for that boot, then remove the VitaWarm lines from `ur0:tai/config.txt`.
 - **To uninstall:** delete both VitaWarm lines from `ur0:tai/config.txt`, delete the files, and reboot. The tint and the brightness table only live in memory, so a reboot restores Sony's defaults.
 
----
-
 ## How It Works & IFTU Registers
 
 ### Warm filter: IFTU Plane A and Plane B
@@ -130,8 +122,6 @@ On startup, the kernel plugin applies the LCD brightness features only if **all*
 
 If any check fails, nothing is patched and the warm filter still works. If all pass, VitaWarm writes Vitabright's `1..255` curve with `taiInjectDataForKernel`. This changes `SceLcd` only in RAM, never on disk. It then re-applies the current brightness and installs the `ksceLcdSetBrightness` and `kscePowerSetDisplayMaxBrightness` export hooks. When the plugin is unloaded, both hooks are released and the table injection is released, which restores Sony's original 17 bytes.
 
----
-
 ## Credits & Inspiration
 
 - [devnoname120/vitabright](https://github.com/devnoname120/vitabright) by **devnoname120**: the LCD lower-brightness curve, the idle-dim protection, and the max-brightness unlock.
@@ -140,36 +130,34 @@ If any check fails, nothing is patched and the warm filter still works. If all p
 - [QuickMenuPlus](https://github.com/Cuevavirus/quickmenuplus) by **Cuevavirus**: further Quick Menu plugin work that inspired the menu integration.
 - **VitaSDK**, **taiHEN**, **HENkaku**, **vita-headers**, and the **Vita Development Wiki** community, whose tools and documentation made this possible.
 
----
-
 ## How This Project Was Built
 
-VitaWarm was built from scratch with a strict rule: **change only one variable per test build**, prove it safely in a normal test app first, and never ship guesswork to the kernel. It was built with AI assistance, with every hardware step checked on a real console.
+This project was developed from scratch with one strict rule: **change only one variable per test build**, prove each step safely in a normal test app first, and never ship untested assumptions to the kernel. Development was AI-assisted, with every hardware step verified on a real console.
 
-### Prior art and why we chose the IFTU color matrix
+### Prior art and choosing the IFTU color matrix
 
-Before writing any code, we studied existing PS Vita display plugins and ruled out riskier or heavier paths:
+Before writing any code, existing PS Vita display plugins were reviewed to rule out riskier or heavier paths:
 
 - **CPU framebuffer overlays** were too slow for real-time gameplay.
 - **User-mode GPU frame tinting** glitched under heavy GPU load.
 - **`sceLcdSetDisplayColorSpaceMode`** crashed the console.
-- **`devnoname120/vitabright`** adjusts the LCD backlight PWM table (`SceLcd` brightness) and never touches the IFTU display controller, so it solves brightness rather than color temperature.
-- **`VitaBrightEX`** does touch the IFTU, and **`originalflava/vitaflux`** is another community project tackling warm tinting on Vita. Rather than forking an existing plugin, we chose to build a minimal plugin from the ground up so every register write could be verified directly on hardware.
+- **`devnoname120/vitabright`** adjusts the LCD backlight PWM table (`SceLcd` brightness) without touching the IFTU display controller, solving brightness rather than color temperature.
+- **`VitaBrightEX`** touches the IFTU, and **`originalflava/vitaflux`** is another community project for warm tinting on Vita. Rather than forking an existing plugin, a minimal implementation was written from the ground up so every register write could be verified directly on hardware.
 
 ### Step-by-step hardware reverse engineering
 
-All probing and verification were done on a **PS Vita 2000 (Slim, LCD)** running **3.65 HENkaku/Ensō (spoofing 3.74)**:
+All probing and verification took place on a **PS Vita 2000 (Slim, LCD)** running **3.65 HENkaku/Ensō (spoofing 3.74)**:
 
-1. **Stage 0: read-only IFTU probes (no writes).** Mapped the IFTU physical pages read-only to observe what the system already does. This confirmed the hardware color matrix was already enabled (`+0x100 == 1`) and set to neutral (`0x200` on the three diagonals, `0x000` on all six off-diagonals).
-2. **Stage 1: single-register write proof (`+0x158`).** Changed only `+0x158` from `0x200` to `0x1B3` (about 85%), verified it held, and restored it to `0x200`. The warm tint on Plane A proved the diagonal order is **Red (`+0x138`), Green (`+0x148`), Blue (`+0x158`)** and that **Plane A** carries games and apps.
-3. **Stage 2: 30-second persistence and discovering Plane B.** Held the change for 30 seconds while switching through the Home screen, Control Panel, and lock screen. Those screens stayed untinted, which proved **Plane B (`0xE5021000`)** is the system UI layer, so both planes must be written.
-4. **Stage 3: isolating every channel, then tuning about 2700 K.** Tested each diagonal gain one at a time on both planes, then combined Green and Blue while leaving Red at 100% for a clean **about 2700 K** tint.
-5. **Stage 4: standalone `*KERNEL` plugin (beta).** Moved only the proven writes into a kernel plugin toggled with Select + L + R, with vblank-synchronized writes, pre-write state checks, and a 1-second watchdog.
+1. **Stage 0: read-only IFTU probes (no writes).** The IFTU physical pages were mapped read-only to observe the default system state. This confirmed the hardware color matrix was already enabled (`+0x100 == 1`) and set to neutral (`0x200` on the three diagonals, `0x000` on all six off-diagonals).
+2. **Stage 1: single-register write proof (`+0x158`).** Only `+0x158` was changed from `0x200` to `0x1B3` (about 85%), verified to hold, and restored to `0x200`. The resulting warm tint on Plane A confirmed the diagonal order is **Red (`+0x138`), Green (`+0x148`), Blue (`+0x158`)** and that **Plane A** carries games and apps.
+3. **Stage 2: 30-second persistence and discovering Plane B.** The change was held for 30 seconds while switching through the Home screen, Control Panel, and lock screen. Those screens stayed untinted, confirming **Plane B (`0xE5021000`)** is the system UI layer and both planes must be written.
+4. **Stage 3: isolating every channel, then tuning ~2700K.** Each diagonal gain was tested one at a time on both planes, then Green and Blue were combined with Red left at 100% for a clean **~2700K** tint.
+5. **Stage 4: standalone `*KERNEL` plugin (beta).** Only the proven writes were moved into a kernel plugin toggled with Select + L + R, with vblank-synchronized writes, pre-write state checks, and a 1-second watchdog.
 
 ### From beta to v1.5
 
-- **v1.1–v1.3: Quick Menu.** Added the `VitaWarmMenu` Quick Menu widget, then the color temperature stepper from `1500K` to `6300K` plus `Red Light`, with the value centered between the `-` and `+` buttons. Each build was tested on hardware before the next step.
-- **v1.4 Stage 1: read-only LCD probe.** A separate read-only plugin logged the real firmware, the LCD flag, whether Vitabright was loaded, and the 17 bytes at `0x1B48`. The first probe did not load because it imported a `SceModulemgrForKernel` function whose NID changed on 3.65. The second probe used `taihenModuleUtils` (`module_get_offset`), like Vitabright, and confirmed real firmware 3.65, an LCD console, no Vitabright, and Sony's exact stock table.
-- **v1.4 Stage 2: guarded RAM-only table write.** A separate standalone plugin with no hooks applied Vitabright's `1..255` curve only after all four checks passed, and the log confirmed the write and read-back.
-- **v1.4.2: merge.** Merged the proven table patch plus the idle-dim and max-brightness hooks into VitaWarm. Hardware testing confirmed the idle-dim protection and a clean startup log.
+- **v1.1–v1.3: Quick Menu.** Added the `VitaWarmMenu` Quick Menu widget, followed by the `1500K`–`6300K` color temperature stepper and `Red Light` mode with the value centered between `-` and `+`. Each build was tested on hardware before the next step.
+- **v1.4 Stage 1: read-only LCD probe.** A standalone read-only plugin logged the real firmware, LCD flag, whether Vitabright was loaded, and the 17 bytes at `0x1B48`. The first probe did not load because it imported a `SceModulemgrForKernel` function whose NID changed on 3.65. The second probe switched to `taihenModuleUtils` (`module_get_offset`), matching Vitabright, and confirmed real firmware 3.65, an LCD console, no Vitabright, and Sony's exact stock table.
+- **v1.4 Stage 2: guarded RAM-only table write.** A standalone plugin with no hooks applied Vitabright's `1..255` curve only after all four checks passed, and the log confirmed the write and read-back.
+- **v1.4.2: merge.** Combined the proven table patch with the idle-dim and max-brightness hooks into VitaWarm. Hardware testing confirmed idle-dim protection and a clean startup log.
 - **v1.5: final polish.** Capped the boot-time log folder check at 30 seconds and published this repository.
