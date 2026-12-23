@@ -18,45 +18,14 @@ It combines a hardware warm color filter with Vitabright's LCD lower-brightness 
 
 ## Features
 
-### Hardware Warm Color Filter: `1500K`–`6300K` + `Red Light`
-**From:** original VitaWarm feature, inspired by **f.lux**.
-
-- 25 Planckian color temperature steps from **`1500K`** to **`6300K`** in 200 K steps. The default is **`2700K`**.
-- **`Red Light`** mode: red = 100%, green = 0%, blue = 0%, for the darkest nights.
-- Implemented by writing the green and blue gain registers of the hardware **IFTU** color matrix (CSC). The display hardware does the tinting, so there is **no FPS impact**, and it works in both games/apps and the system UI.
-- The filter **starts OFF** after every boot. While it is on, a 1-second watchdog re-applies the tint if the system resets the registers (for example after sleep/wake).
-
-### Quick Menu Integration (`VitaWarmMenu`)
-**From:** original VitaWarm feature, following the Quick Menu plugin pattern popularized by **PSVshellPlus** and **QuickMenuPlus**.
-
-- A native PS Vita Quick Menu widget with a Sunset Horizon icon, an ON/OFF checkbox, and a `-` / `+` stepper with the current Kelvin value (or `Red Light`) centered between the buttons.
-- Designed to coexist cleanly alongside PSVshellPlus and QuickMenuPlus.
-- The menu plugin only talks to the kernel plugin through its `VitaWarmKernel` syscalls. It never touches display registers itself.
-
-### Lower LCD Minimum Brightness (PS Vita Slim, PCH-2000)
-**From:** **Vitabright** (`devnoname120/vitabright` v2.0).
-
-- Replaces Sony's stock 17-step LCD brightness table (`31..255`) in `SceLcd` RAM with Vitabright's curve (`1..255`). The lowest value is `1`, so the screen never goes completely dark.
-- Always active while the plugin is loaded on supported LCD consoles (firmware 3.60 and 3.65–3.70), after strict runtime checks. On other hardware or firmware it is skipped and only the warm filter runs.
-
-### Idle-Dim Protection (`ksceLcdSetBrightness` hook)
-**From:** **Vitabright** (`devnoname120/vitabright`).
-
-- When the Vita sits idle, Sony dims the screen to level `25`. If you had lowered the brightness below `25` with the lower-brightness curve, that "dim" would actually make the screen brighter.
-- This hook keeps your current darker level instead. Normal slider changes, sleep, and wake pass through untouched.
-
-### 100% Max Brightness Unlock (`kscePowerSetDisplayMaxBrightness` hook)
-**From:** **Vitabright** (`devnoname120/vitabright`).
-
-- Some games and apps cap the maximum brightness at about 77%. This hook keeps the cap at 100% (`0x10000`) so the full brightness range stays available.
-- Unlike the original Vitabright, VitaWarm releases this hook when it is unloaded.
-
-### Optional Diagnostic Logging
-**From:** original VitaWarm feature.
-
-- Writes nothing to the SD card unless the folder `ux0:data/VitaWarm/` exists.
-- If that folder exists, the kernel plugin appends short lines to `ux0:data/VitaWarm/vitawarm_v1_5_0.txt` (the LCD startup result, `ON`/`OFF`, and rare re-applies). There are no background writes while it runs normally.
-- The boot-time check for that folder is capped at 30 seconds (new in v1.5), so the plugin stops checking if the folder does not exist.
+- Warm screen color filter (inspired by f.lux)
+- 1500K to 6300K temperature range
+- Red Light mode
+- Zero FPS impact (hardware filter, works in games and system UI)
+- Quick Menu widget (inspired by PSVshellPlus & QuickMenuPlus)
+- Lower LCD minimum brightness on Vita Slim (from Vitabright)
+- Idle-dim protection (from Vitabright)
+- 100% max brightness unlock (from Vitabright)
 
 ---
 
