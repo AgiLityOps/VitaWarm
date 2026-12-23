@@ -30,6 +30,12 @@ It combines a hardware warm color filter with Vitabright's LCD features
   <img src="images/vitawarm-on-1900k.png" width="24%" alt="1900K" />
   <img src="images/vitawarm-on-red-light.png" width="24%" alt="Red Light" />
 </p>
+<p align="center">
+  <img src="images/fez-off-6300k.png" width="24%" alt="FEZ 6300K" />
+  <img src="images/fez-on-2700k.png" width="24%" alt="FEZ 2700K" />
+  <img src="images/fez-on-1900k.png" width="24%" alt="FEZ 1900K" />
+  <img src="images/fez-on-red-light.png" width="24%" alt="FEZ Red Light" />
+</p>
 
 ## Installation & Guide
 
