@@ -23,8 +23,10 @@
 - Does not affect screenshots or screen recording
 
 <p align="center">
-  <img src="images/vitawarm-quickmenu.gif" width="49%" alt="VitaWarm Quick Menu" />
-  <img src="images/vitawarm-fez.gif" width="49%" alt="VitaWarm FEZ" />
+  <img src="images/vitawarm-fez.gif" width="100%" alt="VitaWarm FEZ" />
+</p>
+<p align="center">
+  <img src="images/vitawarm-quickmenu.gif" width="100%" alt="VitaWarm Quick Menu" />
 </p>
 
 ## Installation & Guide
