@@ -22,6 +22,7 @@ It combines a hardware warm color filter with Vitabright's LCD features
 - Lower LCD minimum brightness on Vita Slim (from Vitabright)
 - Idle-dim protection (from Vitabright)
 - 100% max brightness unlock (from Vitabright)
+- Does not affect screenshots or screen recording
 
 <p align="center">
   <img src="images/vitawarm-off-6300k.png" width="24%" alt="6300K" />
