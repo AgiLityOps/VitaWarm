@@ -4,11 +4,6 @@
 
 It combines a hardware warm color filter with Vitabright's LCD lower-brightness features
 
-It is made of two taiHEN plugins one for adding the functions and one for adding the widget in quick menu:
-
-- `VitaWarm-v1.5.skprx`: the `*KERNEL` plugin that applies the warm filter and the LCD brightness features.
-- `VitaWarmMenu-v1.5.suprx`: the `*main` plugin that adds the VitaWarm widget to the PS Vita Quick Menu.
-
 ---
 
 ## Warning
