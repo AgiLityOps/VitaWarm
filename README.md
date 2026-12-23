@@ -23,16 +23,8 @@
 - Does not affect screenshots or screen recording
 
 <p align="center">
-  <img src="images/vitawarm-off-6300k.png" width="24%" alt="6300K" />
-  <img src="images/vitawarm-on-2700k.png" width="24%" alt="2700K" />
-  <img src="images/vitawarm-on-1900k.png" width="24%" alt="1900K" />
-  <img src="images/vitawarm-on-red-light.png" width="24%" alt="Red Light" />
-</p>
-<p align="center">
-  <img src="images/fez-off-6300k.png" width="24%" alt="FEZ 6300K" />
-  <img src="images/fez-on-2700k.png" width="24%" alt="FEZ 2700K" />
-  <img src="images/fez-on-1900k.png" width="24%" alt="FEZ 1900K" />
-  <img src="images/fez-on-red-light.png" width="24%" alt="FEZ Red Light" />
+  <img src="images/vitawarm-quickmenu.gif" width="49%" alt="VitaWarm Quick Menu" />
+  <img src="images/vitawarm-fez.gif" width="49%" alt="VitaWarm FEZ" />
 </p>
 
 ## Installation & Guide
