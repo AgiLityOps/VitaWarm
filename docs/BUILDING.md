@@ -31,7 +31,7 @@ cmake --build kernel/build
 
 Output:
 
-- `kernel/build/VitaWarm-v1.5.0.skprx`, released as `VitaWarm-v1.5.skprx`
+- `kernel/build/VitaWarm-v1.5.1.skprx`
 - `kernel/build/libVitaWarmKernel_stub.a`, the import library that the menu plugin links against. VitaSDK generates it from `kernel/exports.yml`.
 
 A copy of the import library is committed in `menu/lib/`. Replace it only when the kernel exports change:
@@ -65,7 +65,7 @@ The script looks for `psp2cxml-tool` or `psp2cxml` on `PATH`. To use another loc
 
 ## Comparing with the v1.5 release
 
-A matching compiler and SDK version reproduce the released files exactly. These builds were checked with VitaSDK GCC 15.2.0. A different SDK version can produce different bytes from the same source.
+Check out the `v1.5` tag first. A matching compiler and SDK version then reproduce the released files exactly. These builds were checked with VitaSDK GCC 15.2.0. A different SDK version can produce different bytes from the same source.
 
 | File | SHA-256 |
 |---|---|

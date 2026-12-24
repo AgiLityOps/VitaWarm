@@ -1,12 +1,12 @@
 /*
- * Host regression tests for the VitaWarm v1.5 kernel plugin.
+ * Host regression tests for the VitaWarm v1.5.1 kernel plugin, against the v1.5 baseline.
  *
  * run_tests.sh copies the kernel source without its 10 ARM barrier lines to
  * kernel_under_test.c and includes it here, so the real functions run against
  * mocked registers and syscalls. Nothing here touches Vita hardware.
  *
  * PASS()  - behavior that must stay correct.
- * KNOWN() - a documented v1.5 bug. It must still reproduce exactly. When a
+ * KNOWN() - a documented v1.5 bug that is not fixed yet. It must still reproduce exactly. When a
  *           later version fixes it, change the entry to a PASS() of the fix.
  */
 #include "shim.h"
@@ -296,6 +296,27 @@ static void plane_b_never_tinted(int t) {
     }
     on_off(t);
 }
+/* ON is skipped by a power-off during its vblank wait; the display returns at tick 8. */
+static void on_with_power_dip(int t) {
+    if (t == 5) {
+        vitawarmSetEnabled(1);
+    }
+    if (t == 8) {
+        quiet_when_healthy = is_pair(PG_A, 512, 512) && is_pair(PG_B, 512, 512) && vblanks == 1;
+        set_power(1);
+    }
+    if (t == 45) {
+        tinted_ok = is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179);
+        g_stop = 1;
+    }
+}
+/* Same dip during OFF. ON uses vblanks 1 and 2, so OFF starts at vblank 3. */
+static void off_with_power_dip(int t) {
+    if (t == 12) {
+        set_power(1);
+    }
+    on_off(t);
+}
 static void external_reset(int t) {
     if (t == 5) {
         vitawarmSetEnabled(1);
@@ -321,6 +342,20 @@ static void plane_a_stuck_60s(int t) {
 
 static void power_off_in_vblank(int n) { (void)n; set_power(0); }
 static void green_499_in_vblank(int n) { (void)n; REG(PG_A, 0x148) = 499; }
+static void blue_499_in_vblank(int n) { (void)n; REG(PG_A, 0x158) = 499; }
+static void plane_a_off_in_vblank(int n) { (void)n; REG(PG_A, 0x100) = 0; }
+static void red_400_in_vblank(int n) { (void)n; REG(PG_A, 0x138) = 400; }
+static void coeff_in_vblank(int n) { (void)n; REG(PG_A, 0x154) = 1; }
+static void power_off_in_first_vblank(int n) {
+    if (n == 1) {
+        set_power(0);
+    }
+}
+static void power_off_in_third_vblank(int n) {
+    if (n == 3) {
+        set_power(0);
+    }
+}
 static void kelvin_6300_before_b(int n) {
     if (n == 2) {
         vitawarmSetKelvin(6300);
@@ -403,6 +438,59 @@ static void test_filter(void) {
     PASS(is_pair(PG_A, 495, 500) && is_pair(PG_B, 495, 500), "The next pass brings both planes to the new color");
 }
 
+/* Runs one plane operation, changing hardware state during its vblank wait. */
+static int plane_after(void (*op)(uint32_t), void (*change)(int), uint32_t g, uint32_t b) {
+    reset();
+    set_pair(PG_A, g, b);
+    on_vblank = change;
+    op(PLANE_A);
+    return vblanks == 1 && maps_open == 0;
+}
+static void apply_op(uint32_t pa) { apply_plane(pa); }
+
+static void test_write_recheck(void) {
+    PASS(plane_after(apply_op, 0, 512, 512) && is_pair(PG_A, 347, 179), "H2: apply writes when nothing changes during the wait");
+    PASS(plane_after(restore_plane, 0, 347, 179) && is_pair(PG_A, 512, 512),
+         "H2: restore writes when nothing changes during the wait");
+
+    PASS(plane_after(apply_op, power_off_in_vblank, 512, 512) && !display_ready() && is_pair(PG_A, 512, 512),
+         "H2: apply does not write after power-off during the vblank wait");
+    PASS(plane_after(restore_plane, power_off_in_vblank, 347, 179) && !display_ready() && is_pair(PG_A, 347, 179),
+         "H2: restore does not write after power-off during the vblank wait");
+
+    PASS(plane_after(apply_op, plane_a_off_in_vblank, 512, 512) && is_pair(PG_A, 512, 512),
+         "H2: apply does not write if the plane turns off during the wait");
+    PASS(plane_after(restore_plane, plane_a_off_in_vblank, 347, 179) && is_pair(PG_A, 347, 179),
+         "H2: restore does not write if the plane turns off during the wait");
+
+    PASS(plane_after(apply_op, blue_499_in_vblank, 512, 512) && is_pair(PG_A, 512, 499),
+         "H2: apply keeps a blue 499 written by another writer during the wait");
+    PASS(plane_after(apply_op, green_499_in_vblank, 512, 512) && is_pair(PG_A, 499, 512),
+         "H2: apply keeps a green 499 written by another writer during the wait");
+    PASS(plane_after(restore_plane, green_499_in_vblank, 347, 179) && is_pair(PG_A, 499, 179),
+         "Ownership: green 499 written during the restore wait is not overwritten");
+    PASS(plane_after(restore_plane, blue_499_in_vblank, 347, 179) && is_pair(PG_A, 347, 499),
+         "Ownership: blue 499 written during the restore wait is not overwritten");
+
+    PASS(plane_after(apply_op, red_400_in_vblank, 512, 512) && is_pair(PG_A, 512, 512) &&
+             plane_after(restore_plane, red_400_in_vblank, 347, 179) && is_pair(PG_A, 347, 179) &&
+             plane_after(apply_op, coeff_in_vblank, 512, 512) && is_pair(PG_A, 512, 512) &&
+             plane_after(restore_plane, coeff_in_vblank, 347, 179) && is_pair(PG_A, 347, 179),
+         "H2: a red-gain or off-diagonal change during the wait blocks apply and restore");
+
+    reset();
+    REG(PG_A, 0x138) = 400;
+    apply_plane(PLANE_A);
+    PASS(is_pair(PG_A, 512, 512) && vblanks == 0 && maps_open == 0, "An unexpected red gain (400) blocks a write");
+
+    reset();
+    on_vblank = power_off_in_first_vblank;
+    tinted_ok = quiet_when_healthy = 0;
+    run_worker(on_with_power_dip);
+    PASS(tinted_ok && quiet_when_healthy && reapply_lines == 1 && maps_open == 0,
+         "H2: an ON skipped by a power dip does not spin, and one watchdog pass applies it after wake");
+}
+
 static void test_filter_known_bugs(void) {
     reset();
     run_worker(asleep_at_off);
@@ -415,16 +503,10 @@ static void test_filter_known_bugs(void) {
           "H1: plane B inactive at OFF leaves plane B tinted, with no retry");
 
     reset();
-    on_vblank = power_off_in_vblank;
-    apply_plane(PLANE_A);
-    KNOWN(!display_ready() && is_pair(PG_A, 347, 179), "H2: apply still writes after power-off during the vblank wait");
-
-    reset();
-    set_pair(PG_A, 347, 179);
-    on_vblank = power_off_in_vblank;
-    restore_plane(PLANE_A);
-    KNOWN(!display_ready() && is_pair(PG_A, 512, 512),
-          "H2: restore still writes after power-off during the vblank wait");
+    on_vblank = power_off_in_third_vblank;
+    run_worker(off_with_power_dip);
+    KNOWN(is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179) && vitawarmGetEnabled() == 0 && maps_open == 0,
+          "H1: an OFF skipped by a power-off during the vblank wait is not retried after wake");
 
     reset();
     set_pair(PG_A, 500, 512);
@@ -435,19 +517,8 @@ static void test_filter_known_bugs(void) {
           "Ownership: green 500 before ON becomes 512 after OFF, not 500");
 
     reset();
-    set_pair(PG_A, 347, 179);
-    on_vblank = green_499_in_vblank;
-    restore_plane(PLANE_A);
-    KNOWN(is_pair(PG_A, 512, 512), "Ownership: green 499 written during the restore wait is overwritten");
-
-    reset();
     run_worker(plane_b_never_tinted);
     KNOWN(is_pair(PG_B, 512, 499), "Ownership: a never-tinted 210/499 plane becomes 512/499 after OFF");
-
-    reset();
-    REG(PG_A, 0x138) = 400;
-    apply_plane(PLANE_A);
-    KNOWN(is_pair(PG_A, 347, 179), "An unexpected red gain (400) does not block a write");
 
     reset();
     run_worker(plane_a_stuck_60s);
@@ -577,6 +648,7 @@ static void test_lifecycle_known_bugs(void) {
 int main(void) {
     test_settings();
     test_filter();
+    test_write_recheck();
     test_filter_known_bugs();
     test_lcd();
     test_lifecycle_known_bugs();

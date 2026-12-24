@@ -26,7 +26,7 @@ int module_get_offset(SceUID pid, SceUID modid, int segidx, size_t offset, uintp
 #define VW_LUT_COUNT 26
 #define VW_LUT_DEFAULT 7
 #define VW_LOG_DIR "ux0:data/VitaWarm"
-#define VW_LOG "ux0:data/VitaWarm/vitawarm_v1_5_0.txt"
+#define VW_LOG "ux0:data/VitaWarm/vitawarm_v1_5_1.txt"
 #define VW_LCD_LOG_ATTEMPTS 30
 
 /* Index 0 is Red Light. Indices 1..25 are 1500K..6300K. Default index 7 is 2700K. */
@@ -574,15 +574,16 @@ static int display_ready(void) {
     return (ctrl0 & 1u) != 0u;
 }
 
+/* Plane enabled, red gain neutral, and all six off-diagonal terms zero. */
 static int plane_safe(volatile uint32_t *page) {
-    static const uint32_t offs[7] = {0x100u, 0x13Cu, 0x140u, 0x144u, 0x14Cu, 0x150u, 0x154u};
+    static const uint32_t offs[8] = {0x100u, 0x138u, 0x13Cu, 0x140u, 0x144u, 0x14Cu, 0x150u, 0x154u};
     uint32_t w = 0;
     unsigned i;
-    if (load32(page, 0x100u, offs, 7u, &w) < 0 || w != 1u) {
+    if (load32(page, 0x100u, offs, 8u, &w) < 0 || w != 1u) {
         return 0;
     }
-    for (i = 1; i < 7u; i++) {
-        if (load32(page, offs[i], offs, 7u, &w) < 0 || (w & 0xFFFu) != 0u) {
+    for (i = 1; i < 8u; i++) {
+        if (load32(page, offs[i], offs, 8u, &w) < 0 || (w & 0xFFFu) != (i == 1u ? VW_IDENTITY : 0u)) {
             return 0;
         }
     }
@@ -605,15 +606,36 @@ static int read_pair(uint32_t pa, uint32_t *g, uint32_t *b) {
     return rc;
 }
 
+static int load_gains(const volatile uint32_t *page, uint32_t *g, uint32_t *b) {
+    static const uint32_t offs[2] = {0x148u, 0x158u};
+    return load32(page, 0x148u, offs, 2u, g) == 0 && load32(page, 0x158u, offs, 2u, b) == 0;
+}
+
+/*
+ * Waits for vblank, then returns 1 only if the display is still ready, the plane is
+ * still safe, and both gains still hold their pre-wait values. The display check comes
+ * first, so the plane is not read again if the display has already powered off.
+ */
+static int wait_and_recheck(volatile uint32_t *page, uint32_t *g, uint32_t *b) {
+    uint32_t g_now = 0;
+    uint32_t b_now = 0;
+    if (!load_gains(page, g, b) || ksceDisplayWaitVblankStart() < 0) {
+        return 0;
+    }
+    return display_ready() && plane_safe(page) && load_gains(page, &g_now, &b_now) && g_now == *g && b_now == *b;
+}
+
 static int apply_plane(uint32_t pa) {
     SceUID uid = -1;
     void *page = 0;
+    uint32_t g = 0;
+    uint32_t b = 0;
     int rc = map_page(pa, &uid, &page);
     if (rc < 0) {
         log_err(rc);
         return rc;
     }
-    if (!plane_safe((volatile uint32_t *)page) || ksceDisplayWaitVblankStart() < 0) {
+    if (!plane_safe((volatile uint32_t *)page) || !wait_and_recheck((volatile uint32_t *)page, &g, &b)) {
         unmap_page(uid);
         return 0;
     }
@@ -642,7 +664,6 @@ static void apply_both(void) {
 }
 
 static void restore_plane(uint32_t pa) {
-    static const uint32_t offs[2] = {0x148u, 0x158u};
     SceUID uid = -1;
     void *page = 0;
     uint32_t g = 0;
@@ -656,12 +677,7 @@ static void restore_plane(uint32_t pa) {
         log_err(rc);
         return;
     }
-    if (!plane_safe((volatile uint32_t *)page)) {
-        unmap_page(uid);
-        return;
-    }
-    if (load32((const volatile uint32_t *)page, 0x148u, offs, 2u, &g) < 0 ||
-        load32((const volatile uint32_t *)page, 0x158u, offs, 2u, &b) < 0 || ksceDisplayWaitVblankStart() < 0) {
+    if (!plane_safe((volatile uint32_t *)page) || !wait_and_recheck((volatile uint32_t *)page, &g, &b)) {
         unmap_page(uid);
         return;
     }

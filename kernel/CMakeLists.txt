@@ -14,7 +14,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-add_executable(VitaWarm src/vitawarm_v1_5_0.c)
+add_executable(VitaWarm src/vitawarm_v1_5_1.c)
 target_compile_options(VitaWarm PRIVATE
   -O1 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector
   -fno-unwind-tables -fno-asynchronous-unwind-tables
@@ -34,7 +34,7 @@ target_link_libraries(VitaWarm
 )
 set(VITA_MAKE_FSELF_FLAGS "")
 set(VITA_ELF_CREATE_FLAGS "")
-vita_create_self("VitaWarm-v1.5.0.skprx" VitaWarm
+vita_create_self("VitaWarm-v1.5.1.skprx" VitaWarm
   UNSAFE
   CONFIG ${CMAKE_SOURCE_DIR}/exports.yml
 )
