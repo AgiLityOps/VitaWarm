@@ -26,7 +26,7 @@ int module_get_offset(SceUID pid, SceUID modid, int segidx, size_t offset, uintp
 #define VW_LUT_COUNT 26
 #define VW_LUT_DEFAULT 7
 #define VW_LOG_DIR "ux0:data/VitaWarm"
-#define VW_LOG "ux0:data/VitaWarm/vitawarm_v1_5_3.txt"
+#define VW_LOG "ux0:data/VitaWarm/vitawarm_v1_5_4.txt"
 #define VW_LCD_LOG_ATTEMPTS 30
 /* Most bytes logged after one start. REAPPLY lines stop at half, so other lines still fit. */
 #define VW_LOG_CAP 16384u

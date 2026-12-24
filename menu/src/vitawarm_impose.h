@@ -16,6 +16,15 @@ class VitawarmImpose {
     VitawarmImpose& operator=(const VitawarmImpose&) = delete;
 
     bool failed() const { return failed_; }
+    paf::ui::Widget* box() const { return box_; }
+
+    /** Destroys the rows if their Quick Menu is still open, then deletes this object. */
+    void remove();
+
+    /** The object behind the rows on screen, or NULL. SceShell main thread only. */
+    static VitawarmImpose* active();
+    /** Button listeners that ScePaf has not deleted yet. */
+    static int live_listeners();
 
     static void update(void* arg);
     static void on_toggle(int32_t type, paf::ui::Handler* self, paf::ui::Event* event, void* userdata);
@@ -24,7 +33,8 @@ class VitawarmImpose {
    private:
     paf::ui::Widget* child(const char* name) const;
     paf::ui::Widget* create_separator() const;
-    void destroy_separators();
+    bool box_open() const;
+    void destroy_widgets();
     void sync_checkbox();
     void sync_kelvin();
 

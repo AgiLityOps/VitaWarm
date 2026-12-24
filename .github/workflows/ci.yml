@@ -21,8 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Check shell scripts
-        run: bash -n menu/tools/build_rco.sh && bash -n tests/host/run_tests.sh
+        run: bash -n menu/tools/build_rco.sh && bash -n tests/host/run_tests.sh && bash -n tests/host/run_menu_tests.sh
       - name: Run host regression tests
         run: tests/host/run_tests.sh
         env:
           CC: ${{ matrix.cc }}
+      - name: Run menu tests
+        run: tests/host/run_menu_tests.sh
+        env:
+          CXX: ${{ matrix.cc == 'gcc' && 'g++' || 'clang++' }}

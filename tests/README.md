@@ -1,15 +1,19 @@
 # Tests
 
-Host regression tests for the VitaWarm kernel plugin. They need `bash` and `gcc` or `clang` on Linux or macOS. VitaSDK and a Vita are not needed.
+Host regression tests for the VitaWarm kernel and menu plugins. They need `bash` and `gcc` or `clang`, including the C++ compiler for the menu tests. VitaSDK and a Vita are not needed.
 
 ```sh
 tests/host/run_tests.sh
 CC=clang tests/host/run_tests.sh
+tests/host/run_menu_tests.sh
+CXX=clang++ tests/host/run_menu_tests.sh
 ```
+
+The menu tests need Linux. The sections below describe the kernel tests first, then the [menu tests](#menu-plugin-tests).
 
 ## How they work
 
-`run_tests.sh` compiles the real `kernel/src/vitawarm_v1_5_3.c` for the computer it runs on. It copies the source to a temporary folder without its 10 ARM memory-barrier lines (`asm volatile`). `test_v1_5.c` then runs the plugin's own functions against mocked display registers, system calls, and taiHEN calls. The repository source is not changed, and the temporary folder is deleted afterwards.
+`run_tests.sh` compiles the real `kernel/src/vitawarm_v1_5_4.c` for the computer it runs on. It copies the source to a temporary folder without its 10 ARM memory-barrier lines (`asm volatile`). `test_v1_5.c` then runs the plugin's own functions against mocked display registers, system calls, and taiHEN calls. The repository source is not changed, and the temporary folder is deleted afterwards.
 
 These tests check logic only. They do not prove anything about real hardware timing, register behavior, or safety on a console.
 
@@ -43,3 +47,15 @@ A run with only `[PASS]` and `[KNOWN-V1.5-BUG]` lines exits with `0`.
 ## Known v1.5 bugs
 
 None are left. v1.5.3 fixed the last 11, and their checks are now `[PASS]` checks. If you find another bug, add a `KNOWN()` check for it.
+
+## Menu plugin tests
+
+`run_menu_tests.sh` compiles the real `main.cpp`, `vitawarm_impose.cpp`, and `vitawarm_log.cpp` from `menu/src` against `menu_shim.h`. The shim imitates the widget tree, the SceShell main thread, taiHEN hook chains, threads, and files. Each test runs in its own process. Every test also checks that the main thread never opens, checks, or writes a file, and that no other thread touches a widget.
+
+- Startup: a failed UI load is not marked done, is logged once, and is never loaded twice. A missing Quick Menu root is looked up again at the next opening.
+- Rows: a template with any part missing leaves nothing behind. Reopening the Quick Menu never adds a second pair of rows.
+- Order: VitaWarm is above PSVshellPlus in both `config.txt` orders. Only VitaWarm's own thin separator changes place.
+- Unload: `module_stop` succeeds only after the rows, listeners, main-thread callbacks, hooks, and log thread are gone. Otherwise it returns `SCE_KERNEL_STOP_FAIL` and can be called again. It always refuses when another plugin is first in the hook chain, because taiHEN then leaves that plugin pointing at the released hook.
+- Log: a slow or full queue drops lines without blocking the menu. One start logs at most 16,384 bytes.
+
+How ScePaf deletes widgets and listeners on a real Vita is an assumption in these tests.

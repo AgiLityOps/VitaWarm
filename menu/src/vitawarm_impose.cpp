@@ -1,9 +1,8 @@
 #include "vitawarm_impose.h"
 
 #include "vitawarm_kernel.h"
+#include "vitawarm_log.h"
 
-#include <psp2/io/fcntl.h>
-#include <psp2/io/stat.h>
 #include <stddef.h>
 
 const uint32_t kVitawarmQuickMenuBoxId = 0x0EE0C8AFU;
@@ -27,61 +26,31 @@ const char* const kIdKelvinDown = "vitawarm_kelvin_down";
 const char* const kIdKelvinUp = "vitawarm_kelvin_up";
 const char* const kPsvsTitleGroupId = "psvs_group_impose_title";
 
-const char* const kLogDir = "ux0:data/VitaWarm";
-const char* const kLogPath = "ux0:data/VitaWarm/vitawarm_menu_v1.3.txt";
+/** The menu rows on screen now. Used only on the SceShell main thread. */
+VitawarmImpose* g_active = NULL;
+int g_live_listeners = 0;
 
-int log_dir_exists(void) {
-    SceIoStat st;
-    if (sceIoGetstat(kLogDir, &st) < 0) {
-        return 0;
+/**
+ * Same as the listener that AddEventCallback creates, but counted. ScePaf owns these objects and
+ * deletes them through code in this module, so the module must stay loaded until none are left.
+ */
+class CountedListener : public paf::ui::EventCBListener {
+   public:
+    CountedListener(paf::ui::HandlerCB func, void* data) : paf::ui::EventCBListener(func, data) {
+        __atomic_add_fetch(&g_live_listeners, 1, __ATOMIC_RELAXED);
     }
-    return SCE_S_ISDIR(st.st_mode) ? 1 : 0;
+    virtual ~CountedListener() { __atomic_sub_fetch(&g_live_listeners, 1, __ATOMIC_RELEASE); }
+};
+
+void listen(paf::ui::Widget* button, paf::ui::HandlerCB func, void* data) {
+    button->AddEventListener(paf::ui::ButtonBase::CB_BTN_DECIDE, new CountedListener(func, data));
 }
 
-void append_log(const char* line) {
-    unsigned n = 0;
-    SceUID fd;
-
-    if (line == NULL || !log_dir_exists()) {
-        return;
+void destroy(paf::ui::Widget*& widget) {
+    if (widget != NULL) {
+        widget->DestroyWidget();
+        widget = NULL;
     }
-    while (line[n]) {
-        n++;
-    }
-
-    fd = sceIoOpen(kLogPath, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
-    if (fd < 0) {
-        return;
-    }
-    sceIoWrite(fd, line, n);
-    sceIoClose(fd);
-}
-
-void log_syscall(const char* tag, int value) {
-    char line[48];
-    static const char hex[] = "0123456789ABCDEF";
-    unsigned v = (unsigned)value;
-    unsigned i = 0;
-    unsigned p = 0;
-
-    if (tag == NULL) {
-        return;
-    }
-    while (tag[i] && p + 1u < sizeof(line)) {
-        line[p++] = tag[i++];
-    }
-    if (p + 12u >= sizeof(line)) {
-        return;
-    }
-    line[p++] = ' ';
-    line[p++] = '0';
-    line[p++] = 'x';
-    for (i = 0; i < 8u; i++) {
-        line[p++] = hex[(v >> (28u - 4u * i)) & 0xFu];
-    }
-    line[p++] = '\n';
-    line[p] = 0;
-    append_log(line);
 }
 
 void format_kelvin(int kelvin, wchar_t* out, unsigned cap) {
@@ -267,7 +236,7 @@ VitawarmImpose::VitawarmImpose(paf::Plugin* plugin, paf::ui::Widget* impose_root
     }
 
     paf::Plugin::TemplateOpenParam template_param;
-    plugin_->TemplateOpen(box_, paf::IDParam(kTemplateId), template_param);
+    const int32_t open_result = plugin_->TemplateOpen(box_, paf::IDParam(kTemplateId), template_param);
 
     row_ = child(kVitawarmIdRow);
     kelvin_row_ = child(kIdKelvinRow);
@@ -280,7 +249,8 @@ VitawarmImpose::VitawarmImpose(paf::Plugin* plugin, paf::ui::Widget* impose_root
 
     if (row_ == NULL || kelvin_row_ == NULL || title_ == NULL || toggle_ == NULL || temp_label_ == NULL ||
         kelvin_value_ == NULL || kelvin_down_ == NULL || kelvin_up_ == NULL) {
-        destroy_separators();
+        vitawarm_log_value("ROW fail template", open_result);
+        destroy_widgets();
         failed_ = true;
         return;
     }
@@ -307,15 +277,37 @@ VitawarmImpose::VitawarmImpose(paf::Plugin* plugin, paf::ui::Widget* impose_root
     sync_checkbox();
     sync_kelvin();
 
-    toggle_->AddEventCallback(paf::ui::ButtonBase::CB_BTN_DECIDE, &VitawarmImpose::on_toggle, this);
-    kelvin_down_->AddEventCallback(paf::ui::ButtonBase::CB_BTN_DECIDE, &VitawarmImpose::on_kelvin, this);
-    kelvin_up_->AddEventCallback(paf::ui::ButtonBase::CB_BTN_DECIDE, &VitawarmImpose::on_kelvin, this);
+    listen(toggle_, &VitawarmImpose::on_toggle, this);
+    listen(kelvin_down_, &VitawarmImpose::on_kelvin, this);
+    listen(kelvin_up_, &VitawarmImpose::on_kelvin, this);
 
     paf::common::MainThreadCallList::Register(&VitawarmImpose::update, this);
+    g_active = this;
+    /* Always 3 when ScePaf deleted the listeners of the previous Quick Menu. */
+    vitawarm_log_value("ROW ok", live_listeners());
 }
 
 VitawarmImpose::~VitawarmImpose() {
-    paf::common::MainThreadCallList::Unregister(&VitawarmImpose::update, this);
+    if (g_active == this) {
+        paf::common::MainThreadCallList::Unregister(&VitawarmImpose::update, this);
+        g_active = NULL;
+    }
+}
+
+VitawarmImpose* VitawarmImpose::active() { return g_active; }
+
+int VitawarmImpose::live_listeners() { return __atomic_load_n(&g_live_listeners, __ATOMIC_ACQUIRE); }
+
+bool VitawarmImpose::box_open() const {
+    return impose_root_ != NULL && impose_root_->FindChild(paf::IDParam(kVitawarmQuickMenuBoxId)) == box_;
+}
+
+void VitawarmImpose::remove() {
+    /* A closed Quick Menu has already destroyed its widgets, so they must not be touched. */
+    if (box_open()) {
+        destroy_widgets();
+    }
+    delete this;
 }
 
 paf::ui::Widget* VitawarmImpose::child(const char* name) const {
@@ -341,19 +333,13 @@ paf::ui::Widget* VitawarmImpose::create_separator() const {
     return sep;
 }
 
-void VitawarmImpose::destroy_separators() {
-    if (separator_ != NULL) {
-        separator_->DestroyWidget();
-        separator_ = NULL;
-    }
-    if (mid_separator_ != NULL) {
-        mid_separator_->DestroyWidget();
-        mid_separator_ = NULL;
-    }
-    if (bottom_separator_ != NULL) {
-        bottom_separator_->DestroyWidget();
-        bottom_separator_ = NULL;
-    }
+void VitawarmImpose::destroy_widgets() {
+    /* The two rows own the title, checkbox, labels, and buttons. */
+    destroy(row_);
+    destroy(kelvin_row_);
+    destroy(separator_);
+    destroy(mid_separator_);
+    destroy(bottom_separator_);
 }
 
 void VitawarmImpose::sync_checkbox() {
@@ -364,7 +350,7 @@ void VitawarmImpose::sync_checkbox() {
     }
 
     state = vitawarmGetEnabled();
-    log_syscall("GET", state);
+    vitawarm_log_value("GET", state);
 
     paf::ui::CheckBox* box = reinterpret_cast<paf::ui::CheckBox*>(toggle_);
     if (state >= 0) {
@@ -382,7 +368,7 @@ void VitawarmImpose::sync_kelvin() {
     float b = 1.0F;
 
     kelvin = vitawarmGetKelvin();
-    log_syscall("KELVIN", kelvin);
+    vitawarm_log_value("KELVIN", kelvin);
     if (kelvin != 0 && (kelvin < 1500 || kelvin > 6300)) {
         kelvin = 2700;
     }
@@ -425,7 +411,7 @@ void VitawarmImpose::on_toggle(int32_t type, paf::ui::Handler* self, paf::ui::Ev
     int next;
     int set_rc;
 
-    if (obj == NULL) {
+    if (obj == NULL || obj != g_active) {
         return;
     }
 
@@ -435,14 +421,14 @@ void VitawarmImpose::on_toggle(int32_t type, paf::ui::Handler* self, paf::ui::Ev
     }
 
     cur = vitawarmGetEnabled();
-    log_syscall("GET", cur);
+    vitawarm_log_value("GET", cur);
     if (cur < 0) {
         cur = current_checked ? 0 : 1;
     }
 
     next = (cur > 0) ? 0 : 1;
     set_rc = vitawarmSetEnabled(next);
-    log_syscall("SET", set_rc);
+    vitawarm_log_value("SET", set_rc);
     obj->sync_checkbox();
 }
 
@@ -455,7 +441,7 @@ void VitawarmImpose::on_kelvin(int32_t type, paf::ui::Handler* self, paf::ui::Ev
     int kelvin;
     int next;
 
-    if (obj == NULL || widget == NULL) {
+    if (obj == NULL || obj != g_active || widget == NULL) {
         return;
     }
 
@@ -480,17 +466,13 @@ void VitawarmImpose::on_kelvin(int32_t type, paf::ui::Handler* self, paf::ui::Ev
         next = 6300;
     }
 
-    log_syscall("SETK", vitawarmSetKelvin(next));
+    vitawarm_log_value("SETK", vitawarmSetKelvin(next));
     obj->sync_kelvin();
 }
 
 void VitawarmImpose::update(void* arg) {
     VitawarmImpose* self = reinterpret_cast<VitawarmImpose*>(arg);
-    if (self == NULL) {
-        return;
-    }
-
-    if (self->impose_root_ == NULL || self->impose_root_->FindChild(paf::IDParam(kVitawarmQuickMenuBoxId)) == NULL) {
+    if (self != NULL && !self->box_open()) {
         delete self;
     }
 }

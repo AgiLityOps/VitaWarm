@@ -2,10 +2,11 @@
 
 ## Host tests
 
-These need `bash` and `gcc` or `clang`. VitaSDK is not needed.
+These need `bash` and `gcc` or `clang`, plus a C++ compiler for the menu tests. VitaSDK is not needed.
 
 ```sh
 tests/host/run_tests.sh
+tests/host/run_menu_tests.sh
 ```
 
 See [tests/README.md](../tests/README.md) for what the results mean.
@@ -31,7 +32,7 @@ cmake --build kernel/build
 
 Output:
 
-- `kernel/build/VitaWarm-v1.5.3.skprx`
+- `kernel/build/VitaWarm-v1.5.4.skprx`
 - `kernel/build/libVitaWarmKernel_stub.a`, the import library that the menu plugin links against. VitaSDK generates it from `kernel/exports.yml`.
 
 A copy of the import library is committed in `menu/lib/`. Replace it only when the kernel exports change:
@@ -47,7 +48,9 @@ cmake -S menu -B menu/build -DCMAKE_BUILD_TYPE=Release
 cmake --build menu/build
 ```
 
-Output: `menu/build/VitaWarmMenu-v1.3.0.suprx`, released as `VitaWarmMenu-v1.5.suprx`. The menu code did not change between those versions.
+Output: `menu/build/VitaWarmMenu-v1.5.4.suprx`.
+
+Both plugins use the same version number in their file and log names. The version field inside each plugin file holds only a major and a minor number, so it reads 1.5.
 
 **`CMAKE_BUILD_TYPE=Release` is required** to reproduce the released menu file. Other build types produce a different file.
 
@@ -65,7 +68,7 @@ The script looks for `psp2cxml-tool` or `psp2cxml` on `PATH`. To use another loc
 
 ## Comparing with the v1.5 release
 
-Check out the `v1.5` tag first. A matching compiler and SDK version then reproduce the released files exactly. These builds were checked with VitaSDK GCC 15.2.0. A different SDK version can produce different bytes from the same source.
+Check out the `v1.5` tag first. Its menu build is named `VitaWarmMenu-v1.3.0.suprx` and was released as `VitaWarmMenu-v1.5.suprx`. A matching compiler and SDK version then reproduce the released files exactly. These builds were checked with VitaSDK GCC 15.2.0. A different SDK version can produce different bytes from the same source.
 
 | File | SHA-256 |
 |---|---|

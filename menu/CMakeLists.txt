@@ -8,7 +8,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-project(VitaWarmMenu VERSION 1.3.0 LANGUAGES C CXX ASM)
+project(VitaWarmMenu VERSION 1.5.4 LANGUAGES C CXX ASM)
 
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
@@ -28,6 +28,7 @@ endif()
 add_executable(${PROJECT_NAME}
   src/main.cpp
   src/vitawarm_impose.cpp
+  src/vitawarm_log.cpp
   src/vitawarm_rco.S
 )
 
@@ -54,6 +55,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
   gcc
   SceIofilemgr_stub
   SceLibKernel_stub
+  SceKernelThreadMgr_stub
   taihen_stub
   paf
   ${CMAKE_SOURCE_DIR}/lib/libVitaWarmKernel_stub.a
@@ -64,7 +66,7 @@ set(VITA_ELF_CREATE_FLAGS "-p")
 
 add_dependencies(${PROJECT_NAME} paf_stubs)
 
-vita_create_self(VitaWarmMenu-v1.3.0.suprx
+vita_create_self(VitaWarmMenu-v1.5.4.suprx
   ${PROJECT_NAME}
   CONFIG "${CMAKE_SOURCE_DIR}/vitawarm_menu.yml"
   UNSAFE

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  VitaWarm v1.2 Quick Menu rows.
+  VitaWarm Quick Menu rows.
 
   Row 1 follows PSVshellPlus / Caffeine header layout: 80x80 icon texture,
   title at x=44, native checkbox on the right.
