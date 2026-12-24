@@ -33,16 +33,16 @@
 
 ### Install
 
-1. Download `VitaWarm-v1.5.skprx` and `VitaWarmMenu-v1.5.suprx` from the [v1.5 release](https://github.com/AgiLityOps/VitaWarm/releases/tag/v1.5).
+1. Download `VitaWarm-v1.5.4.skprx` and `VitaWarmMenu-v1.5.4.suprx` from the [v1.5.4 release](https://github.com/AgiLityOps/VitaWarm/releases/tag/v1.5.4).
 2. Copy both files to `ur0:tai/` with VitaShell.
 3. If Vitabright is installed, remove (or comment out) its line in `ur0:tai/config.txt`. VitaWarm replaces Vitabright on LCD models, and VitaWarm skips its brightness features if it detects Vitabright.
 4. Open `ur0:tai/config.txt` and add the kernel plugin under `*KERNEL` and the menu plugin under `*main`:
 
    ```text
    *KERNEL
-   ur0:tai/VitaWarm-v1.5.skprx
+   ur0:tai/VitaWarm-v1.5.4.skprx
    *main
-   ur0:tai/VitaWarmMenu-v1.5.suprx
+   ur0:tai/VitaWarmMenu-v1.5.4.suprx
    ```
 
 5. Save the file and reboot.
@@ -51,14 +51,14 @@
 
 **Where you put the menu plugin under `*main` decides where it appears in the Quick Menu.**
 
-- Put `ur0:tai/VitaWarmMenu-v1.5.suprx` **above** your other Quick Menu plugins, and VitaWarm shows up **near the top**.
+- Put `ur0:tai/VitaWarmMenu-v1.5.4.suprx` **above** your other Quick Menu plugins, and VitaWarm shows up **near the top**.
 - Put it **below** them, and VitaWarm shows up **near the bottom**.
 
 VitaWarm near the top:
 
 ```text
 *main
-ur0:tai/VitaWarmMenu-v1.5.suprx
+ur0:tai/VitaWarmMenu-v1.5.4.suprx
 ur0:tai/PSVshellPlus.suprx
 ```
 
@@ -67,7 +67,7 @@ VitaWarm near the bottom:
 ```text
 *main
 ur0:tai/PSVshellPlus.suprx
-ur0:tai/VitaWarmMenu-v1.5.suprx
+ur0:tai/VitaWarmMenu-v1.5.4.suprx
 ```
 
 ### How to use
@@ -113,11 +113,11 @@ Each plane holds a 3×3 color matrix. The three **diagonal** entries are the red
   | +0x14C +0x150 +0x154  (off-   |            | +0x14C +0x150 +0x154  (off-   |
   |   diagonal, read-only check)  |            |   diagonal, read-only check)  |
   +-------------------------------+            +-------------------------------+
-        [WRT]  = written by VitaWarm: the selected color table value when ON, restored to 0x200 when OFF
+        [WRT]  = written by VitaWarm: the selected color table value when ON, restored to the plane's saved original value (typically 0x200) when OFF
         [keep] = never written by VitaWarm (red stays at 100%)
 ```
 
-Before updating each plane, VitaWarm checks that the display is powered and ready, that the plane's `+0x100` enable flag is 1, and that the six off-diagonal entries are 0. It then waits for vblank and writes. v1.5 does not repeat these checks after the vblank wait. When the filter is turned off, a gain is restored only if it still holds one of VitaWarm's own values.
+Before updating each plane, VitaWarm checks that the display is powered and ready, that the plane's `+0x100` enable flag is 1, that the red gain is `0x200`, and that the six off-diagonal entries are 0. It then waits for vblank, repeats these checks, confirms that green and blue did not change during the wait, and writes. The original green and blue gains of each plane are saved before the first write and put back when the filter is turned off. If the display is asleep or a plane is inactive at that moment, the restore is retried about once per second until it is done. A plane that another plugin has changed is left alone.
 
 ### LCD brightness: table patch and hooks
 
@@ -128,7 +128,7 @@ On startup, the kernel plugin applies the LCD brightness features only if **all*
 3. `vitabright`, `VitaBright`, or `VitaBrightEX` is not loaded.
 4. The 17 bytes at the table offset in `SceLcd` match Sony's exact stock table (`31, 37, 43, …, 255`).
 
-If any check fails, nothing is patched and the warm filter still works. If all pass, VitaWarm writes Vitabright's `1..255` curve with `taiInjectDataForKernel`. This changes `SceLcd` only in RAM, never on disk. It then re-applies the current brightness and installs the `ksceLcdSetBrightness` and `kscePowerSetDisplayMaxBrightness` export hooks. When the plugin is unloaded, both hooks are released and the table injection is released, which restores Sony's original 17 bytes.
+If any check fails, nothing is patched and the warm filter still works. If all pass, VitaWarm writes Vitabright's `1..255` curve with `taiInjectDataForKernel`. This changes `SceLcd` only in RAM, never on disk. It then re-applies the current brightness and installs the `ksceLcdSetBrightness` and `kscePowerSetDisplayMaxBrightness` export hooks. When the plugin is unloaded, both hooks are released and the table injection is released, which restores Sony's original 17 bytes. The current brightness is then applied again if the display is on.
 
 ## Credits & Inspiration
 
@@ -169,3 +169,12 @@ All probing and verification took place on a **PS Vita 2000 (Slim, LCD)** runnin
 - **v1.4 Stage 2: guarded RAM-only table write.** A standalone plugin with no hooks applied Vitabright's `1..255` curve only after all four checks passed, and the log confirmed the write and read-back.
 - **v1.4.2: merge.** Combined the proven table patch with the idle-dim and max-brightness hooks into VitaWarm. Hardware testing confirmed idle-dim protection and a clean startup log.
 - **v1.5: final polish.** Capped the boot-time log folder check at 30 seconds and published this repository.
+
+### From v1.5 to v1.5.4
+
+- **v1.5.1: recheck before every write.** After the vblank wait, display power, the plane enable flag, the red gain (`+0x138`), the six off-diagonals, and the green and blue values read before the wait are all checked again. If anything changed, the write is skipped.
+- **v1.5.2: exact restore.** Each plane's original green and blue gains are saved and put back on OFF, including when a system reset is caught halfway. An OFF that cannot finish because the display is asleep or a plane is inactive is retried about once per second. The 1-second watchdog leaves a plane alone after another plugin changes it, until the next ON, OFF, or color change.
+- **v1.5.3: kernel hardening.** Both planes always get the same color from a single table index, and `vitawarmSetKelvin` accepts only `0` and `1500`–`6300`. The brightness hooks handle a hook reference that is not set yet, a partial LCD hook install is rolled back, and the `LCD_INIT` log line reports the real result. Worker thread failures return `SCE_KERNEL_START_FAILED` or `SCE_KERNEL_STOP_FAIL`, and brightness is applied again on unload. Repeated `REAPPLY` lines are logged once, and the log is limited to 16,384 bytes per boot.
+- **v1.5.4: menu reliability and uniform names.** Both plugins, their logs, and the documentation now use `v1.5.4` (the version field inside each plugin file holds only major and minor, so it reads `1.5`). All menu log file access moved from the Quick Menu UI thread to a background thread, with the same 16,384-byte limit and a 30-second folder check at boot. Startup is marked done only when the UI is ready, and incomplete menu rows are removed. The menu plugin refuses to unload if cleanup fails or if another plugin, such as PSVshellPlus, is first in the hook chain. Menu host tests were added to CI.
+
+v1.5.2, v1.5.3, and v1.5.4 were each run on the PS Vita 2000. The delayed OFF restore, startup failure, rollback, and live unload paths were checked only with host tests.
