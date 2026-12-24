@@ -54,7 +54,7 @@ None are left. v1.5.3 fixed the last 11, and their checks are now `[PASS]` check
 
 - Startup: a failed UI load is not marked done, is logged once, and is never loaded twice. A missing Quick Menu root is looked up again at the next opening.
 - Rows: a template with any part missing leaves nothing behind. Reopening the Quick Menu never adds a second pair of rows.
-- Order: VitaWarm is above PSVshellPlus in both `config.txt` orders. Only VitaWarm's own thin separator changes place.
+- Order: on the PS Vita 2000 Slim, `VitaWarmMenu` above PSVshellPlus in `ur0:tai/config.txt` puts VitaWarm above it in the Quick Menu, and `VitaWarmMenu` below PSVshellPlus puts VitaWarm below it. The host tests do not reproduce this: in the host mock, VitaWarm is above PSVshellPlus in both orders, and only VitaWarm's own thin separator changes place.
 - Unload: `module_stop` succeeds only after the rows, listeners, main-thread callbacks, hooks, and log thread are gone. Otherwise it returns `SCE_KERNEL_STOP_FAIL` and can be called again. It always refuses when another plugin is first in the hook chain, because taiHEN then leaves that plugin pointing at the released hook.
 - Log: a slow or full queue drops lines without blocking the menu. One start logs at most 16,384 bytes.
 

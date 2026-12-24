@@ -300,9 +300,12 @@ static std::vector<uint32_t> layout(bool vitawarm_first) {
     return out;
 }
 /*
- * VitaWarm is above PSVshellPlus in both orders. Only its own thin separator moves: it is above the
- * VitaWarm row when VitaWarm is added first, and between its two rows when it is added second.
- * v1.5 has the same difference.
+ * Host mock result: VitaWarm is above PSVshellPlus in both orders. Only its own thin separator
+ * moves: it is above the VitaWarm row when VitaWarm is added first, and between its two rows when
+ * it is added second. v1.5 has the same difference.
+ * The real PS Vita 2000 Slim behaves differently: VitaWarmMenu above PSVshellPlus in
+ * ur0:tai/config.txt puts VitaWarm above it in the Quick Menu, and VitaWarmMenu below PSVshellPlus
+ * puts VitaWarm below it. The checks below describe the host mock only, not the console.
  */
 static std::vector<uint32_t> expected_layout(bool vitawarm_first) {
     using paf::IDParam;
