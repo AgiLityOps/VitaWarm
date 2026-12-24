@@ -26,6 +26,9 @@ struct _tai_hook_user { uintptr_t next; void *func; void *old; };
 #define SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_PADDR 2
 #define SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_IO_SO_RW 1
 #define SCE_KERNEL_START_SUCCESS 0
+#define SCE_KERNEL_START_FAILED 2
+#define SCE_KERNEL_STOP_SUCCESS 0
+#define SCE_KERNEL_STOP_FAIL 1
 #define SCE_S_ISDIR(mode) (mode)
 #define SCE_O_WRONLY 1
 #define SCE_O_CREAT 2

@@ -3,7 +3,7 @@
 # Usage: tests/host/run_tests.sh [kernel-source.c]   (set CC to choose a compiler)
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-src="${1:-$here/../../kernel/src/vitawarm_v1_5_2.c}"
+src="${1:-$here/../../kernel/src/vitawarm_v1_5_3.c}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

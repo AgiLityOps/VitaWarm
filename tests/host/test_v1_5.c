@@ -1,5 +1,5 @@
 /*
- * Host regression tests for the VitaWarm v1.5.2 kernel plugin, against the v1.5 baseline.
+ * Host regression tests for the VitaWarm v1.5.3 kernel plugin, against the v1.5 baseline.
  *
  * run_tests.sh copies the kernel source without its 10 ARM barrier lines to
  * kernel_under_test.c and includes it here, so the real functions run against
@@ -7,10 +7,11 @@
  *
  * PASS()  - behavior that must stay correct.
  * KNOWN() - a documented v1.5 bug that is not fixed yet. It must still reproduce exactly. When a
- *           later version fixes it, change the entry to a PASS() of the fix.
+ *           later version fixes it, change the entry to a PASS() of the fix. None are left in v1.5.3.
  */
 #include "shim.h"
 #include "kernel_under_test.c"
+#include <limits.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -62,6 +63,8 @@ static void set_power(int on) {
 /* ---- Mocked display, memory, I/O, and threads ---- */
 
 static int maps_open, maps_total, vblanks, ticks, reapply_lines, reapply_bytes, yield_lines, pending_lines, done_lines;
+static int log_bytes, cap_lines, stop_fail_lines, write_rc;
+static char last_line[128];
 static void (*on_vblank)(int count);
 static void (*on_tick)(int count);
 
@@ -95,6 +98,10 @@ SceUID ksceIoOpen(const char *path, int flags, int mode) { (void)path; (void)fla
 int ksceIoClose(int fd) { (void)fd; return 0; }
 int ksceIoWrite(int fd, const void *data, unsigned n) {
     (void)fd;
+    log_bytes += (int)n;
+    snprintf(last_line, sizeof(last_line), "%.*s", (int)n, (const char *)data);
+    cap_lines += strcmp(last_line, "LOG_CAP\n") == 0;
+    stop_fail_lines += strcmp(last_line, "STOP_FAIL lcd\n") == 0;
     if (n >= 7 && memcmp(data, "REAPPLY", 7) == 0) {
         reapply_lines++;
         reapply_bytes += (int)n;
@@ -102,7 +109,7 @@ int ksceIoWrite(int fd, const void *data, unsigned n) {
     yield_lines += n >= 5 && memcmp(data, "YIELD", 5) == 0;
     pending_lines += n == 12 && memcmp(data, "OFF pending\n", 12) == 0;
     done_lines += n == 9 && memcmp(data, "OFF done\n", 9) == 0;
-    return (int)n;
+    return write_rc < 0 ? write_rc : (int)n;
 }
 
 int ksceKernelDelayThread(int us) {
@@ -118,15 +125,20 @@ int ksceKernelDelayThread(int us) {
     return 0;
 }
 
-static int create_rc, start_rc, wait_rc, delete_calls;
+static int create_rc, start_rc, wait_rc, wait_calls, delete_rc, delete_calls, wait_runs_worker;
+static int tint_thread(SceSize args, void *argp);
 SceUID ksceKernelCreateThread(const char *name, void *entry, int prio, int stack, int attr, int cpu, void *opt) {
     (void)name; (void)entry; (void)prio; (void)stack; (void)attr; (void)cpu; (void)opt;
     return create_rc < 0 ? create_rc : 77;
 }
 int ksceKernelStartThread(SceUID uid, int size, void *arg) { (void)uid; (void)size; (void)arg; return start_rc; }
-int ksceKernelDeleteThread(SceUID uid) { (void)uid; delete_calls++; return 0; }
+int ksceKernelDeleteThread(SceUID uid) { (void)uid; delete_calls++; return delete_rc; }
 int ksceKernelWaitThreadEnd(SceUID uid, int *stat, SceUInt *timeout) {
     (void)uid; (void)stat; (void)timeout;
+    wait_calls++;
+    if (wait_rc >= 0 && wait_runs_worker) {
+        tint_thread(0, 0);
+    }
     return wait_rc;
 }
 
@@ -134,13 +146,19 @@ int ksceKernelWaitThreadEnd(SceUID uid, int *stat, SceUInt *timeout) {
 
 static uint8_t kbl_param[256];
 static uint8_t lcd_table[VW_TABLE_LEN];
-static int firmware, vitabright_present, getter_missing;
-static int brightness_now, brightness_set, set_calls, max_brightness;
-static int hook_rc[2], release_rc, table_patched;
+static int firmware, vitabright_present, getter_missing, setter_missing;
+static int brightness_now, brightness_set, set_calls, set_on_stock, max_brightness;
+/* release_rc[0..1] are the brightness and max-brightness hooks, and [2] is the table. */
+static int hook_rc[2], inject_rc, release_rc[3], release_calls[3], hook_live[2], table_patched, call_during_install;
 static struct _tai_hook_user hook_user[2];
 
 static int mock_get_brightness(void) { return brightness_now; }
-static int mock_set_brightness(unsigned value) { brightness_set = (int)value; set_calls++; return 0; }
+static int mock_set_brightness(unsigned value) {
+    brightness_set = (int)value;
+    set_calls++;
+    set_on_stock = !table_patched;
+    return 0;
+}
 static int mock_set_max(int value) { max_brightness = value; return 0; }
 
 int ksceKernelSysrootGetSystemSwVersion(void) { return firmware; }
@@ -161,7 +179,7 @@ int module_get_offset(SceUID pid, SceUID modid, int seg, size_t off, uintptr_t *
         *addr = (uintptr_t)lcd_table;
     } else if (off == (0x0F08u | 1u) && !getter_missing) {
         *addr = (uintptr_t)mock_get_brightness;
-    } else if (off == (0x117Cu | 1u)) {
+    } else if (off == (0x117Cu | 1u) && !setter_missing) {
         *addr = (uintptr_t)mock_set_brightness;
     } else {
         return -1;
@@ -171,12 +189,18 @@ int module_get_offset(SceUID pid, SceUID modid, int seg, size_t off, uintptr_t *
 
 SceUID taiInjectDataForKernel(int pid, int modid, int seg, unsigned off, const void *data, unsigned n) {
     (void)pid; (void)modid; (void)seg; (void)off;
+    if (inject_rc < 0) {
+        return inject_rc;
+    }
     memcpy(lcd_table, data, n);
     table_patched = 1;
     return 9;
 }
 int taiInjectReleaseForKernel(SceUID uid) {
-    (void)uid;
+    release_calls[2]++;
+    if (uid != 9 || release_rc[2] < 0) {
+        return uid == 9 ? release_rc[2] : -1;
+    }
     memcpy(lcd_table, k_sony_stock, VW_TABLE_LEN);
     table_patched = 0;
     return 0;
@@ -191,10 +215,24 @@ SceUID taiHookFunctionExportForKernel(int pid, tai_hook_ref_t *ref, const char *
     hook_user[i].next = 0;
     hook_user[i].func = (void *)(uintptr_t)func;
     hook_user[i].old = i == 0 ? (void *)(uintptr_t)mock_set_brightness : (void *)(uintptr_t)mock_set_max;
+    hook_live[i] = 1;
+    if (call_during_install) { /* taiHEN makes the hook live before it stores the reference */
+        ((int (*)(unsigned))hook_user[i].func)(5);
+    }
     *ref = (uintptr_t)&hook_user[i];
     return 11 + i;
 }
-int taiHookReleaseForKernel(SceUID uid, tai_hook_ref_t ref) { (void)uid; (void)ref; return release_rc; }
+int taiHookReleaseForKernel(SceUID uid, tai_hook_ref_t ref) {
+    int i = uid - 11;
+    if (i < 0 || i > 1 || ref != (uintptr_t)&hook_user[i]) {
+        return -1;
+    }
+    release_calls[i]++;
+    if (release_rc[i] >= 0) {
+        hook_live[i] = 0;
+    }
+    return release_rc[i];
+}
 
 /* ---- Helpers ---- */
 
@@ -208,16 +246,23 @@ static void reset(void) {
     set_pair(PG_B, 512, 512);
     maps_open = maps_total = vblanks = ticks = reapply_lines = reapply_bytes = 0;
     yield_lines = pending_lines = done_lines = 0;
+    log_bytes = cap_lines = stop_fail_lines = write_rc = 0;
+    last_line[0] = 0;
+    g_log_bytes = 0;
+    g_log_full = g_reapply_open = g_last_err = 0;
     on_vblank = 0;
     on_tick = 0;
-    create_rc = start_rc = wait_rc = delete_calls = 0;
+    create_rc = start_rc = wait_rc = wait_calls = delete_rc = delete_calls = wait_runs_worker = 0;
     firmware = 0x03650000;
-    vitabright_present = getter_missing = 0;
+    vitabright_present = getter_missing = setter_missing = 0;
     brightness_now = 40000;
     brightness_set = -1;
-    set_calls = 0;
+    set_calls = set_on_stock = 0;
     max_brightness = -1;
-    hook_rc[0] = hook_rc[1] = release_rc = table_patched = 0;
+    hook_rc[0] = hook_rc[1] = inject_rc = table_patched = call_during_install = 0;
+    memset(release_rc, 0, sizeof(release_rc));
+    memset(release_calls, 0, sizeof(release_calls));
+    memset(hook_live, 0, sizeof(hook_live));
     memset(kbl_param, 0, sizeof(kbl_param));
     kbl_param[VW_KBL_BOOT_FLAG_OFF] = 1;
     memcpy(lcd_table, k_sony_stock, VW_TABLE_LEN);
@@ -227,6 +272,7 @@ static void reset(void) {
     g_lcd_logged = 1;
     g_thread = -1;
     vitawarmSetKelvin(2700);
+    g_applied_index = g_color_index;
     g_dirty = 0;
 }
 
@@ -519,6 +565,25 @@ static void colors_then_off(int t) {
         vitawarmSetKelvin(kelvin[t - 10]);
     }
 }
+/* Every second, plane A gets a different reset that is not another writer's value. */
+static void plane_a_flaps(int t) {
+    static const uint32_t gains[3][2] = {{512, 512}, {512, 179}, {347, 512}};
+    if (t >= 20 && t % 20 == 0) {
+        const uint32_t *w = gains[(t / 20) % 3];
+        set_pair(PG_A, w[0], w[1]);
+    }
+}
+static void reset_a_twice(int t) {
+    if (t == 25 || t == 65) {
+        set_pair(PG_A, 512, 512);
+    }
+}
+static void color_at_10(int t) {
+    if (t == 6) {
+        count_a = is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179);
+    }
+    seen += REG(PG_A, 0x148) != REG(PG_B, 0x148) || REG(PG_A, 0x158) != REG(PG_B, 0x158);
+}
 static void plane_a_stuck_60s(int t) {
     if (t == 5) {
         vitawarmSetEnabled(1);
@@ -555,6 +620,11 @@ static void a_half_reset_in_third_vblank(int n) {
         set_pair(PG_A, 512, 179);
     }
 }
+static void kelvin_6300_before_a(int n) {
+    if (n == 1) {
+        vitawarmSetKelvin(6300);
+    }
+}
 static void kelvin_6300_before_b(int n) {
     if (n == 2) {
         vitawarmSetKelvin(6300);
@@ -563,22 +633,38 @@ static void kelvin_6300_before_b(int n) {
 
 /* ---- Tests ---- */
 
+/* Both planes hold their originals and nothing is owned, waiting, or still mapped. */
+static int settled(uint32_t ag, uint32_t ab, uint32_t bg, uint32_t bb) {
+    return is_pair(PG_A, ag, ab) && is_pair(PG_B, bg, bb) && !g_planes[0].owned && !g_planes[1].owned &&
+           !g_restore_pending && maps_open == 0;
+}
+
 static void test_settings(void) {
-    int k, i, bad = 0, red = 0;
+    static const int rejected[] = { INT_MIN, -1500, -1, 1, 200, 1499, 6301, 6500, INT_MAX };
+    int k, i, bad = 0, wrong = 0;
     reset();
     for (k = -5000; k < 10000; k++) {
-        int r = vitawarmSetKelvin(k);
-        int idx = kelvin_index(k);
-        if (idx < 0 || idx >= VW_LUT_COUNT || (r != 0 && (r < 1500 || r > 6300)) || r != vitawarmGetKelvin() ||
-            g_green != k_lut_green[idx] || g_blue != k_lut_blue[idx]) {
+        int valid = k == 0 || (k >= 1500 && k <= 6300);
+        int expected = k == 0 ? 0 : 1500 + (k - 1500 + 100) / 200 * 200;
+        int before = vitawarmGetKelvin();
+        int r;
+        g_dirty = 0;
+        r = vitawarmSetKelvin(k);
+        if (g_color_index < 0 || g_color_index >= VW_LUT_COUNT) {
             bad++;
         }
-        if (k != 0 && k < 1500 && r == 0) {
-            red++;
-        }
+        wrong += valid ? r != expected || vitawarmGetKelvin() != expected || !g_dirty
+                       : r != -1 || vitawarmGetKelvin() != before || g_dirty;
     }
     PASS(bad == 0, "15,000 integer inputs stay inside the color table");
-    KNOWN(red == 6499, "Invalid nonzero inputs below 1500 select Red Light instead of being rejected");
+    PASS(wrong == 0, "SetKelvin accepts only 0 and 1500-6300, rounds to the nearest 200, and changes nothing when it rejects");
+    for (i = 0, bad = 0; i < (int)(sizeof(rejected) / sizeof(rejected[0])); i++) {
+        bad += vitawarmSetKelvin(rejected[i]) != -1;
+    }
+    PASS(bad == 0, "SetKelvin returns -1 for INT_MIN, -1, 1, 1499, 6301, INT_MAX, and similar values");
+    PASS(vitawarmSetKelvin(0) == 0 && vitawarmSetKelvin(1500) == 1500 && vitawarmSetKelvin(1599) == 1500 &&
+             vitawarmSetKelvin(1600) == 1700 && vitawarmSetKelvin(6300) == 6300,
+         "SetKelvin accepts 0, 1500, and 6300 and keeps the v1.5 rounding");
 
     for (i = 0, bad = 0; i < 26; i++) {
         k = i ? 1500 + (i - 1) * 200 : 0;
@@ -629,13 +715,49 @@ static void test_filter(void) {
     g_enabled = 1;
     on_vblank = kelvin_6300_before_b;
     apply_both(1);
-    KNOWN(is_pair(PG_A, 347, 179) && is_pair(PG_B, 495, 500),
-          "A color change between planes leaves A and B mismatched for one pass");
+    PASS(is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179),
+         "A color change between planes does not mix colors: both planes finish the pass with the old one");
     on_vblank = 0;
     PASS(g_dirty == 1, "That color change stays queued for the next pass");
-    g_dirty = 0;
     apply_both(1);
     PASS(is_pair(PG_A, 495, 500) && is_pair(PG_B, 495, 500), "The next pass brings both planes to the new color");
+    PASS(g_dirty == 0, "A color change is cleared by the pass that applies it");
+
+    reset();
+    on_vblank = kelvin_6300_before_a;
+    apply_both(1);
+    PASS(is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179) && g_dirty == 1,
+         "A color change during plane A's wait also keeps both planes on one color and stays queued");
+
+    reset();
+    seen = count_a = 0;
+    on_vblank = kelvin_6300_before_b;
+    run_script(color_at_10, 0, 15);
+    PASS(seen == 0 && count_a && vblanks == 6 && reapply_lines == 0 && settled(512, 512, 512, 512),
+         "Worker: a color change in the middle of ON never shows two colors between passes");
+
+    reset();
+    set_pair(PG_A, 347, 179);
+    set_pair(PG_B, 347, 179);
+    own(0, 512, 512);
+    own(1, 512, 512);
+    vitawarmSetKelvin(6300);
+    watchdog();
+    PASS(is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179) && reapply_lines == 0 && g_dirty == 1,
+         "Watchdog leaves a queued color change to the next user pass");
+
+    set_pair(PG_A, 512, 512);
+    watchdog();
+    PASS(is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179) && reapply_lines == 1 && g_dirty == 1,
+         "Watchdog fixes a reset with the current color and keeps a queued color change queued");
+
+    reset();
+    set_power(0);
+    vitawarmSetKelvin(1900);
+    apply_both(1);
+    set_power(1);
+    watchdog();
+    PASS(is_pair(PG_A, 266, 0) && is_pair(PG_B, 266, 0), "A color change made while asleep is applied by the watchdog after wake");
 }
 
 static int restore_result;
@@ -695,12 +817,6 @@ static void test_write_recheck(void) {
     run_worker(on_with_power_dip);
     PASS(tinted_ok && quiet_when_healthy && reapply_lines == 1 && maps_open == 0 && !g_planes[0].owned,
          "H2: an ON skipped by a power dip does not spin, and one watchdog pass applies it after wake");
-}
-
-/* Both planes hold their originals and nothing is owned, waiting, or still mapped. */
-static int settled(uint32_t ag, uint32_t ab, uint32_t bg, uint32_t bb) {
-    return is_pair(PG_A, ag, ab) && is_pair(PG_B, bg, bb) && !g_planes[0].owned && !g_planes[1].owned &&
-           !g_restore_pending && maps_open == 0;
 }
 
 static void test_off_retry(void) {
@@ -866,11 +982,41 @@ static void test_ownership(void) {
          "OFF retries when a reset is caught halfway during the wait");
 }
 
-static void test_filter_known_bugs(void) {
+static void test_log_limits(void) {
+    int i;
     reset();
     run_worker(plane_a_stuck_60s);
-    KNOWN(reapply_lines == 60 && reapply_bytes == 60 * 44,
-          "M3: an unwritable plane logs 60 REAPPLY lines per minute with no cap");
+    PASS(reapply_lines == 1 && reapply_bytes == 44, "M3: an unwritable plane logs one REAPPLY line in a minute, not 60");
+
+    reset();
+    run_script(reset_a_twice, 0, 100);
+    PASS(reapply_lines == 2, "M3: the same reset is logged again after it was fixed in between");
+
+    reset();
+    run_script(plane_a_flaps, 0, 1010);
+    PASS(reapply_lines == 49, "M3: a different mismatch each second is still logged while under the limit");
+
+    reset();
+    run_script(plane_a_flaps, 20001, 20040);
+    PASS(reapply_lines == 186 && reapply_bytes <= (int)(VW_LOG_CAP / 2u) && strcmp(last_line, "OFF\n") == 0 &&
+             cap_lines == 0 && settled(512, 512, 512, 512),
+         "M3: 1,000 changing mismatches stop at half the limit, and OFF still works and is logged");
+
+    reset();
+    for (i = 0; i < 20000; i++) {
+        log_line(i % 2 ? "ON\n" : "OFF\n");
+        log_err(-1 - i % 2);
+    }
+    PASS(log_bytes <= (int)VW_LOG_CAP && log_bytes > (int)VW_LOG_CAP - 32 && cap_lines == 1 &&
+             strcmp(last_line, "LOG_CAP\n") == 0,
+         "M3: all lines together stop at 16,384 bytes, and the last line is LOG_CAP");
+
+    reset();
+    write_rc = -1;
+    for (i = 0; i < 20000; i++) {
+        log_line("ON\n");
+    }
+    PASS(log_bytes <= (int)VW_LOG_CAP, "M3: failed writes also count toward the limit");
 }
 
 static void test_lcd(void) {
@@ -888,7 +1034,7 @@ static void test_lcd(void) {
 
     module_stop(0, 0);
     PASS(!table_patched && lcd_bytes_equal(lcd_table, k_sony_stock, VW_TABLE_LEN) && lcd_set_brightness_hook < 0 &&
-             power_set_max_brightness_hook < 0,
+             power_set_max_brightness_hook < 0 && lcd_table_inject < 0 && !hook_live[0] && !hook_live[1],
          "Clean unload restores the stock LCD table and releases both hooks");
 
     reset();
@@ -937,59 +1083,198 @@ static void null_max_ref(void) {
     hook(5);
 }
 
-static void test_lifecycle_known_bugs(void) {
+static void calls_during_install(void) {
+    call_during_install = 1;
+    module_start(0, 0);
+    if (set_calls != 1 || max_brightness != -1 || !status_is("LCD_INIT ok table hooks\n")) {
+        abort();
+    }
+}
+
+/* The stock table is back, no hook or handle is left, and brightness was sent again on the stock table. */
+static int lcd_clean(int expected_set_calls) {
+    return !table_patched && lcd_table_inject < 0 && lcd_set_brightness_hook < 0 && power_set_max_brightness_hook < 0 &&
+           lcd_set_brightness_ref == 0 && power_set_max_brightness_ref == 0 && !hook_live[0] && !hook_live[1] &&
+           set_calls == expected_set_calls && set_on_stock && fn_get == 0 && fn_set == 0;
+}
+
+/* Everything LCD-related is still installed and tracked. */
+static int lcd_active(void) {
+    return table_patched && lcd_table_inject >= 0 && lcd_set_brightness_hook >= 0 && power_set_max_brightness_hook >= 0 &&
+           hook_live[0] && hook_live[1] && fn_get != 0;
+}
+
+static void test_start_failures(void) {
     int rc;
 
     reset();
     create_rc = -5;
     rc = module_start(0, 0);
-    KNOWN(rc == 0 && g_thread < 0 && table_patched && lcd_set_brightness_hook >= 0,
-          "Start: thread creation failure still returns success with LCD patches active");
+    PASS(rc == SCE_KERNEL_START_FAILED && g_thread < 0 && delete_calls == 0 && lcd_clean(2) && brightness_set == 40000,
+         "Start: thread creation failure rolls back the LCD patches and returns START_FAILED");
 
     reset();
     start_rc = -6;
     rc = module_start(0, 0);
-    KNOWN(rc == 0 && g_thread < 0 && delete_calls == 1 && table_patched && lcd_set_brightness_hook >= 0,
-          "Start: thread start failure still returns success with LCD patches active");
+    PASS(rc == SCE_KERNEL_START_FAILED && g_thread < 0 && delete_calls == 1 && lcd_clean(2),
+         "Start: thread start failure deletes the thread, rolls back, and returns START_FAILED");
+
+    reset();
+    create_rc = -5;
+    release_rc[1] = -1;
+    rc = module_start(0, 0);
+    PASS(rc == SCE_KERNEL_START_SUCCESS && hook_live[1] && power_set_max_brightness_hook >= 0 && !hook_live[0] &&
+             vitawarmSetEnabled(1) == -1 && vitawarmGetEnabled() == 0,
+         "Start: if a hook cannot be released, the plugin stays loaded and refuses ON");
+}
+
+static void test_stop_failures(void) {
+    int rc;
 
     reset();
     module_start(0, 0);
+    vitawarmSetEnabled(1);
     wait_rc = -1;
     rc = module_stop(0, 0);
-    KNOWN(rc == 0 && g_thread < 0 && !table_patched, "M1: module_stop returns 0 when the worker wait times out");
-
-    reset();
-    module_start(0, 0);
-    release_rc = -1;
+    PASS(rc == SCE_KERNEL_STOP_FAIL && g_thread == 77 && delete_calls == 0 && lcd_active() && release_calls[0] == 0 &&
+             release_calls[2] == 0 && set_calls == 1,
+         "M1: a worker wait timeout returns STOP_FAIL, keeps the thread, and leaves the LCD patches alone");
+    PASS(vitawarmGetEnabled() == 0 && vitawarmSetEnabled(1) == -1, "M1: after a failed stop the setting reads OFF and ON is refused");
+    wait_rc = 0;
     rc = module_stop(0, 0);
-    KNOWN(rc == 0 && lcd_set_brightness_hook < 0 && power_set_max_brightness_hook < 0,
-          "Stop: hook handles are dropped even when their release fails");
+    PASS(rc == SCE_KERNEL_STOP_SUCCESS && wait_calls == 2 && delete_calls == 1 && g_thread < 0 && lcd_clean(2),
+         "M1: a second stop finishes once the worker has ended");
 
     reset();
     module_start(0, 0);
-    set_calls = 0;
-    module_stop(0, 0);
-    KNOWN(set_calls == 0, "Stop: current brightness is not re-applied after the stock table returns");
+    delete_rc = -1;
+    rc = module_stop(0, 0);
+    PASS(rc == SCE_KERNEL_STOP_FAIL && g_thread == 77 && lcd_active(), "M1: a failed thread delete returns STOP_FAIL and keeps the handle");
+
+    reset();
+    module_start(0, 0);
+    g_enabled = g_target_enabled = 1;
+    set_pair(PG_A, 347, 179);
+    set_pair(PG_B, 347, 179);
+    own(0, 500, 400);
+    own(1, 512, 512);
+    wait_runs_worker = 1;
+    rc = module_stop(0, 0);
+    PASS(rc == SCE_KERNEL_STOP_SUCCESS && settled(500, 400, 512, 512) && lcd_clean(2),
+         "Stop while ON restores both planes, the stock table, and the current brightness");
+
+    reset();
+    module_start(0, 0);
+    release_rc[0] = -1;
+    rc = module_stop(0, 0);
+    PASS(rc == SCE_KERNEL_STOP_FAIL && lcd_set_brightness_hook == 11 && lcd_set_brightness_ref != 0 && fn_get != 0 &&
+             power_set_max_brightness_hook < 0 && lcd_table_inject < 0 && stop_fail_lines == 1,
+         "Stop: a brightness hook that fails to release keeps its handle and returns STOP_FAIL");
+    brightness_now = 20000;
+    hook_ksceLcdSetBrightness(1);
+    PASS(brightness_set == 20000, "Stop: a brightness hook left in place still works");
+    release_rc[0] = 0;
+    rc = module_stop(0, 0);
+    PASS(rc == SCE_KERNEL_STOP_SUCCESS && lcd_set_brightness_hook < 0 && lcd_set_brightness_ref == 0 && !hook_live[0] &&
+             release_calls[0] == 2 && release_calls[1] == 1 && release_calls[2] == 1 && delete_calls == 1,
+         "Stop: a second stop releases only what was left");
+
+    reset();
+    module_start(0, 0);
+    release_rc[1] = -1;
+    rc = module_stop(0, 0);
+    PASS(rc == SCE_KERNEL_STOP_FAIL && power_set_max_brightness_hook == 12 && power_set_max_brightness_ref != 0 &&
+             lcd_set_brightness_hook < 0 && lcd_table_inject < 0,
+         "Stop: a max-brightness hook that fails to release keeps its handle and returns STOP_FAIL");
+
+    reset();
+    module_start(0, 0);
+    release_rc[2] = -1;
+    rc = module_stop(0, 0);
+    PASS(rc == SCE_KERNEL_STOP_FAIL && table_patched && lcd_table_inject == 9 && set_calls == 1 && !hook_live[0] && !hook_live[1],
+         "Stop: a table that fails to release keeps its handle, and brightness is not re-applied");
+
+    reset();
+    module_start(0, 0);
+    brightness_now = 12345;
+    rc = module_stop(0, 0);
+    PASS(rc == 0 && lcd_clean(2) && brightness_set == 12345, "Stop: current brightness is re-applied after the stock table returns");
+
+    reset();
+    module_start(0, 0);
+    set_power(0);
+    rc = module_stop(0, 0);
+    PASS(rc == 0 && !table_patched && set_calls == 1, "Stop: brightness is not sent while the display is asleep, so it cannot wake the panel");
+
+    reset();
+    module_start(0, 0);
+    brightness_now = 0;
+    rc = module_stop(0, 0);
+    PASS(rc == 0 && !table_patched && set_calls == 1, "Stop: a current brightness of 0 is not sent, so it cannot turn the panel off");
+
+    reset();
+    getter_missing = 1;
+    module_start(0, 0);
+    rc = module_stop(0, 0);
+    PASS(rc == 0 && !table_patched && set_calls == 0, "Stop: a missing brightness getter is not called");
+}
+
+static void test_lcd_failures(void) {
+    static const char *const rolled_back[2] = {
+        "LCD_INIT fail dim_hook rolled_back\n", "LCD_INIT fail max_hook rolled_back\n"
+    };
+    static const char *const stuck[2] = {
+        "LCD_INIT fail dim_hook rollback_fail\n", "LCD_INIT fail max_hook rollback_fail\n"
+    };
+    int i, rc;
 
     PASS(fatal_signal(null_max_ref) == 0, "Max-brightness hook survives a null hook reference");
-    KNOWN(fatal_signal(null_brightness_ref) != 0, "M2: brightness hook crashes on a null hook reference");
+    PASS(fatal_signal(null_brightness_ref) == 0, "M2: brightness hook survives a null hook reference");
+    reset();
+    PASS(fatal_signal(calls_during_install) == 0, "M2: calls that arrive while taiHEN is still installing the hooks are ignored safely");
 
     reset();
     getter_missing = 1;
     module_start(0, 0);
     hook_ksceLcdSetBrightness(1);
-    KNOWN(status_is("LCD_INIT ok table hooks\n") && brightness_set == 1,
-          "Missing brightness getter is reported as ok while idle-dim protection is inactive");
+    PASS(status_is("LCD_INIT partial table max_hook no_getter\n") && brightness_set == 1 && set_calls == 1,
+         "A missing brightness getter is reported, not logged as ok");
+    reset();
+    setter_missing = 1;
+    module_start(0, 0);
+    PASS(status_is("LCD_INIT partial table hooks no_setter\n") && set_calls == 0, "A missing brightness setter is reported, not logged as ok");
+    PASS(module_stop(0, 0) == 0 && !table_patched && set_calls == 0, "A missing brightness setter is not called on stop");
 
     reset();
-    hook_rc[0] = -7;
-    module_start(0, 0);
-    rc = table_patched && power_set_max_brightness_hook >= 0 && status_is("LCD_INIT ok table hook_fail\n");
+    inject_rc = -4;
+    rc = module_start(0, 0);
+    PASS(rc == 0 && status_is("LCD_INIT skip inject\n") && !hook_live[0] && !hook_live[1] && set_calls == 0,
+         "A failed table patch installs no hooks");
+
+    for (i = 0; i < 2; i++) {
+        reset();
+        hook_rc[i] = -7;
+        rc = module_start(0, 0);
+        PASS(rc == 0 && g_thread == 77 && lcd_clean(2) && brightness_set == 40000 && status_is(rolled_back[i]),
+             i ? "A failed max-brightness hook rolls back the table and the other hook, and the filter still starts"
+               : "A failed brightness hook rolls back the table, and the filter still starts");
+
+        reset();
+        hook_rc[i] = -7;
+        release_rc[2] = -1;
+        module_start(0, 0);
+        PASS(table_patched && lcd_table_inject == 9 && !hook_live[0] && !hook_live[1] && status_is(stuck[i]),
+             i ? "Max-brightness hook failure: a rollback that also fails is reported and keeps the table handle"
+               : "Brightness hook failure: a rollback that also fails is reported and keeps the table handle");
+    }
+
     reset();
-    hook_rc[1] = -7;
+    getter_missing = 1;
     module_start(0, 0);
-    KNOWN(rc && table_patched && lcd_set_brightness_hook >= 0 && status_is("LCD_INIT ok table hook_fail\n"),
-          "One failed brightness hook leaves the table and the other hook active");
+    g_lcd_logged = 0;
+    run_script(0, 0, 25);
+    PASS(g_lcd_logged && log_bytes == (int)strlen("LCD_INIT partial table max_hook no_getter\nON\nOFF\n"),
+         "The startup result is written to the log");
 }
 
 int main(void) {
@@ -998,9 +1283,11 @@ int main(void) {
     test_write_recheck();
     test_off_retry();
     test_ownership();
-    test_filter_known_bugs();
+    test_log_limits();
     test_lcd();
-    test_lifecycle_known_bugs();
+    test_lcd_failures();
+    test_start_failures();
+    test_stop_failures();
     printf("\n%d passed, %d known v1.5 bugs reproduced, %d failed\n", n_pass, n_known, n_fail);
     return n_fail ? 1 : 0;
 }
