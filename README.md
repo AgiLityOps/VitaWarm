@@ -13,9 +13,9 @@
 ## Features
 
 - Warm screen color filter (inspired by f.lux)
-- 1500K to 6300K temperature range
+- 1500K to 6300K temperature range (approximate)
 - Red Light mode
-- Zero FPS impact (hardware filter, works in games and system UI)
+- No per-frame pixel processing (hardware filter, works in games and system UI)
 - Quick Menu widget (inspired by PSVshellPlus & QuickMenuPlus)
 - Lower LCD minimum brightness on Vita Slim (from Vitabright)
 - Idle-dim protection (from Vitabright)
@@ -74,8 +74,10 @@ ur0:tai/VitaWarmMenu-v1.5.suprx
 
 1. Hold the **PS** button to open the Quick Menu.
 2. Tap the VitaWarm checkbox to turn the warm filter **ON** or **OFF**.
-3. Use `-` and `+` to move between **`Red Light`** and **`1500K`**–**`6300K`**.
+3. Use `-` and `+` to move between **`Red Light`** and **`1500K`**–**`6300K`**. Kelvin values are approximate because they have not been measured on a panel.
 4. On a PS Vita Slim, the normal brightness slider now goes much dimmer at the bottom.
+
+VitaWarm always starts **OFF** at **`2700K`** after a reboot. Settings are not saved.
 
 ### Removal and recovery
 
@@ -115,7 +117,7 @@ Each plane holds a 3×3 color matrix. The three **diagonal** entries are the red
         [keep] = never written by VitaWarm (red stays at 100%)
 ```
 
-Before every write, VitaWarm checks that the display is powered and ready, that the plane's `+0x100` enable flag is 1, and that the six off-diagonal entries are 0. It waits for vblank before writing. When the filter is turned off, a gain is restored only if it still holds one of VitaWarm's own values.
+Before updating each plane, VitaWarm checks that the display is powered and ready, that the plane's `+0x100` enable flag is 1, and that the six off-diagonal entries are 0. It then waits for vblank and writes. v1.5 does not repeat these checks after the vblank wait. When the filter is turned off, a gain is restored only if it still holds one of VitaWarm's own values.
 
 ### LCD brightness: table patch and hooks
 
@@ -133,12 +135,12 @@ If any check fails, nothing is patched and the warm filter still works. If all p
 - [devnoname120/vitabright](https://github.com/devnoname120/vitabright) by **devnoname120**: the LCD lower-brightness curve, the idle-dim protection, and the max-brightness unlock.
 - [f.lux](https://justgetflux.com/): the inspiration for a warm, eye-friendly night-time screen.
 - [PSVshellPlus](https://github.com/GrapheneCt/PSVshellPlus) by **GrapheneCt**: popularized the Quick Menu plugin layout that VitaWarmMenu follows.
-- [QuickMenuPlus](https://github.com/Cuevavirus/quickmenuplus) by **Cuevavirus**: further Quick Menu plugin work that inspired the menu integration.
+- [QuickMenuPlus](https://github.com/PsArchive/QuickMenuPlus) by **Cuevavirus**: further Quick Menu plugin work that inspired the menu integration.
 - **VitaSDK**, **taiHEN**, **HENkaku**, **vita-headers**, and the **Vita Development Wiki** community, whose tools and documentation made this possible.
 
 ## How This Project Was Built
 
-This project was developed from scratch with one strict rule: **change only one variable per test build**, prove each step safely in a normal test app first, and never ship untested assumptions to the kernel. Development was AI-assisted, with every hardware step verified on a real console.
+This project was developed from scratch with one strict rule: **change only one variable per test build**, prove each step safely in a normal test app first, and never ship untested assumptions to the kernel. Development was AI-assisted, with every hardware step verified on a real console. Build and test instructions are in [docs/BUILDING.md](docs/BUILDING.md).
 
 ### Prior art and choosing the IFTU color matrix
 

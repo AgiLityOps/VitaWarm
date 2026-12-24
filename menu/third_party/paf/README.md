@@ -25,7 +25,7 @@ Set `-DPAF_SOURCE_ARCHIVE=/path/to/ScePaf-RE-<sha>.tar.gz` for offline builds.
 
 * `patches/scepaf-re-vitasdk.patch` — from
   [Princess-of-Sleeping/vitasdk-paf-component](https://github.com/Princess-of-Sleeping/vitasdk-paf-component)
-  (`vitasdk_2.patch`, GPL-3.0). Adapts ScePaf-RE headers from the official SDK to VitaSDK.
+  (`vitasdk_2.patch`, MIT — see [`LICENSE`](LICENSE)). Adapts ScePaf-RE headers from the official SDK to VitaSDK.
 * `overrides/paf/std/map`, `overrides/paf/math/math.h`, `overrides/psp2/paf.h` — same upstream
   project; the first two replace ScePaf-RE headers that require official-SDK includes, the third
   makes `<psp2/paf.h>` resolve to the C++ header set.

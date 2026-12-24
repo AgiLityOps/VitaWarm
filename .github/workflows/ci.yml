@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Host tests only. Plugin builds need VitaSDK and are checked separately before a release.
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check shell scripts
+        run: bash -n menu/tools/build_rco.sh && bash -n tests/host/run_tests.sh
+      - name: Run host regression tests
+        run: tests/host/run_tests.sh
+        env:
+          CC: ${{ matrix.cc }}

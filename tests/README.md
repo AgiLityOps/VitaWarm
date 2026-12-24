@@ -1,0 +1,46 @@
+# Tests
+
+Host regression tests for the VitaWarm kernel plugin. They need `bash` and `gcc` or `clang` on Linux or macOS. VitaSDK and a Vita are not needed.
+
+```sh
+tests/host/run_tests.sh
+CC=clang tests/host/run_tests.sh
+```
+
+## How they work
+
+`run_tests.sh` compiles the real `kernel/src/vitawarm_v1_5_0.c` for the computer it runs on. It copies the source to a temporary folder without its 10 ARM memory-barrier lines (`asm volatile`). `test_v1_5.c` then runs the plugin's own functions against mocked display registers, system calls, and taiHEN calls. The repository source is not changed, and the temporary folder is deleted afterwards.
+
+These tests check logic only. They do not prove anything about real hardware timing, register behavior, or safety on a console.
+
+## Reading the output
+
+| Label | Meaning |
+|---|---|
+| `[PASS]` | Correct behavior that must not change. |
+| `[KNOWN-V1.5-BUG]` | A documented v1.5 bug or limitation that still reproduces exactly. |
+| `[FAIL]` | The result differs from the v1.5 baseline. The run exits with an error. |
+
+A run with only `[PASS]` and `[KNOWN-V1.5-BUG]` lines exits with `0`.
+
+**When a later version fixes a known bug, that line becomes `[FAIL]`.** Change its `KNOWN()` check into a `PASS()` check for the corrected behavior in the same commit.
+
+## Must stay correct
+
+- 15,000 integer inputs stay inside the color table, and all 26 selectable settings round-trip.
+- Normal ON and OFF at 2700K, stopping while ON, and the watchdog.
+- No writes when the display is already off or a plane is inactive.
+- The LCD startup checks, idle-dim protection, max-brightness hook, and clean unload.
+
+## Known v1.5 bugs
+
+| Area | Baseline |
+|---|---|
+| H1: sticky tint | If the display is asleep or a plane is inactive at the moment of OFF, the tint stays and there is no retry. |
+| H2: stale power check | If the display powers off during the vblank wait, apply and restore still write. |
+| Ownership | Original gains are not saved. A green gain of `500` before ON comes back as `512`, a `499` written during the restore wait is overwritten, and a never-tinted `210/499` plane becomes `512/499`. |
+| M1: unload | `module_stop` returns `0` when the worker wait times out. |
+| Startup failure | `module_start` returns `0` when the worker cannot be created or started. |
+| M2: null reference | The brightness hook crashes if its hook reference is null. |
+| M3: log growth | An unwritable plane adds 60 `REAPPLY` lines per minute when logging is on. |
+| Smaller issues | Invalid Kelvin input selects Red Light, planes can mismatch for one pass, red gain is not checked, brightness-hook failures are not rolled back or fully reported, failed hook releases lose their handles, and unload does not re-apply brightness. |

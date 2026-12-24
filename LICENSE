@@ -19,3 +19,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Third-party exclusions and notices
+
+This MIT License applies only to original VitaWarm code and documentation. It does not apply to:
+
+- Vitabright-derived LCD brightness code: The 17-step LCD brightness curve, SceLcd offsets, and idle-dim / max-brightness hook logic in `kernel/` are derived from https://github.com/devnoname120/vitabright, which does not include a license file. That portion is not relicensed under MIT; rights remain with its original author pending permission.
+- Vendored PAF files: Files under `menu/third_party/paf/` are from https://github.com/Princess-of-Sleeping/vitasdk-paf-component and are covered by the MIT License in `menu/third_party/paf/LICENSE`.
