@@ -1,5 +1,5 @@
 /*
- * Host regression tests for the VitaWarm v1.5.1 kernel plugin, against the v1.5 baseline.
+ * Host regression tests for the VitaWarm v1.5.2 kernel plugin, against the v1.5 baseline.
  *
  * run_tests.sh copies the kernel source without its 10 ARM barrier lines to
  * kernel_under_test.c and includes it here, so the real functions run against
@@ -37,8 +37,6 @@ static const uint32_t page_pa[PG_COUNT] = {
 };
 static uint32_t regs[PG_COUNT][1024];
 #define REG(page, off) regs[page][(off) / 4u]
-#define PLANE_A page_pa[PG_A]
-#define PLANE_B page_pa[PG_B]
 
 static void set_pair(int page, uint32_t g, uint32_t b) {
     REG(page, 0x148) = g;
@@ -49,6 +47,12 @@ static int is_pair(int page, uint32_t g, uint32_t b) {
     return REG(page, 0x148) == g && REG(page, 0x158) == b;
 }
 
+/* Marks a plane as tinted by VitaWarm at 2700K over the given original gains. */
+static void own(int idx, uint32_t base_g, uint32_t base_b) {
+    PlaneState s = {.owned = 1, .base_g = base_g, .base_b = base_b, .last_g = 347, .last_b = 179};
+    g_planes[idx] = s;
+}
+
 static void set_power(int on) {
     REG(PG_RESET, 0x80) = on ? 0u : 7u;
     REG(PG_GATE, 0x80) = on ? 0xFu : 0u;
@@ -57,7 +61,7 @@ static void set_power(int on) {
 
 /* ---- Mocked display, memory, I/O, and threads ---- */
 
-static int maps_open, vblanks, ticks, reapply_lines, reapply_bytes;
+static int maps_open, maps_total, vblanks, ticks, reapply_lines, reapply_bytes, yield_lines, pending_lines, done_lines;
 static void (*on_vblank)(int count);
 static void (*on_tick)(int count);
 
@@ -77,6 +81,7 @@ SceUID ksceKernelAllocMemBlock(const char *name, int type, unsigned size, void *
     for (i = 0; i < PG_COUNT; i++) {
         if (page_pa[i] == pa) {
             maps_open++;
+            maps_total++;
             return 100 + i;
         }
     }
@@ -94,6 +99,9 @@ int ksceIoWrite(int fd, const void *data, unsigned n) {
         reapply_lines++;
         reapply_bytes += (int)n;
     }
+    yield_lines += n >= 5 && memcmp(data, "YIELD", 5) == 0;
+    pending_lines += n == 12 && memcmp(data, "OFF pending\n", 12) == 0;
+    done_lines += n == 9 && memcmp(data, "OFF done\n", 9) == 0;
     return (int)n;
 }
 
@@ -198,7 +206,8 @@ static void reset(void) {
     REG(PG_A, 0x138) = REG(PG_B, 0x138) = 512;
     set_pair(PG_A, 512, 512);
     set_pair(PG_B, 512, 512);
-    maps_open = vblanks = ticks = reapply_lines = reapply_bytes = 0;
+    maps_open = maps_total = vblanks = ticks = reapply_lines = reapply_bytes = 0;
+    yield_lines = pending_lines = done_lines = 0;
     on_vblank = 0;
     on_tick = 0;
     create_rc = start_rc = wait_rc = delete_calls = 0;
@@ -213,6 +222,8 @@ static void reset(void) {
     kbl_param[VW_KBL_BOOT_FLAG_OFF] = 1;
     memcpy(lcd_table, k_sony_stock, VW_TABLE_LEN);
     g_stop = g_enabled = g_target_enabled = 0;
+    memset(g_planes, 0, sizeof(g_planes));
+    g_restore_pending = 0;
     g_lcd_logged = 1;
     g_thread = -1;
     vitawarmSetKelvin(2700);
@@ -243,7 +254,7 @@ static int fatal_signal(void (*fn)(void)) {
     return WIFSIGNALED(st) ? WTERMSIG(st) : 0;
 }
 
-/* ---- Worker scenarios: ON at tick 5, OFF at tick 10, end at tick 60 ---- */
+/* ---- Worker scenarios: ON at tick 5, OFF at tick 10, end at tick 60. Tick 20 is one second ---- */
 
 static int tinted_ok, quiet_when_healthy;
 
@@ -330,6 +341,184 @@ static void external_reset(int t) {
         g_stop = 1;
     }
 }
+
+/*
+ * General script: ON at 5, then one change to plane A or the display at tick 25, then OFF at
+ * off_tick (0 = never), and stop at end_tick. extra runs on every tick.
+ */
+static int off_tick, end_tick;
+static void (*extra)(int);
+static void script(int t) {
+    if (t == 5) {
+        vitawarmSetEnabled(1);
+    }
+    if (extra) {
+        extra(t);
+    }
+    if (t == off_tick) {
+        vitawarmSetEnabled(0);
+    }
+    if (t == end_tick) {
+        g_stop = 1;
+    }
+}
+static void run_script(void (*fn)(int), int off, int end) {
+    extra = fn;
+    off_tick = off;
+    end_tick = end;
+    run_worker(script);
+}
+
+static int seen, count_a, count_b;
+static void foreign_a_400_300(int t) {
+    if (t == 25) {
+        set_pair(PG_A, 400, 300);
+    }
+    if (t == 119) {
+        seen = is_pair(PG_A, 400, 300) && is_pair(PG_B, 347, 179) && g_planes[0].yielded && !g_planes[0].owned &&
+               !g_planes[1].yielded;
+    }
+}
+static void foreign_a_then_reset_b(int t) {
+    foreign_a_400_300(t);
+    if (t == 50) {
+        set_pair(PG_B, 512, 512);
+    }
+}
+static void foreign_a_then_toggle(int t) {
+    foreign_a_400_300(t);
+    if (t == 125) {
+        vitawarmSetEnabled(1);
+    }
+    if (t == 130) {
+        count_a = is_pair(PG_A, 347, 179);
+        vitawarmSetEnabled(0);
+    }
+}
+static void foreign_a_then_color(int t) {
+    foreign_a_400_300(t);
+    if (t == 120) {
+        vitawarmSetKelvin(1900);
+    }
+    if (t == 125) {
+        count_a = is_pair(PG_A, 266, 0);
+    }
+}
+/* The color change arrives before a watchdog pass has seen the other writer. */
+static void foreign_a_color_first(int t) {
+    if (t == 22) {
+        set_pair(PG_A, 400, 179);
+        vitawarmSetKelvin(1900);
+    }
+    if (t == 24) {
+        seen = is_pair(PG_A, 266, 0);
+    }
+}
+static void reset_a_neutral(int t) {
+    if (t == 25) {
+        set_pair(PG_A, 512, 512);
+    }
+    if (t == 45) {
+        seen = is_pair(PG_A, 347, 179);
+    }
+}
+static void reset_a_base(int t) {
+    if (t == 25) {
+        set_pair(PG_A, 500, 400);
+    }
+    if (t == 45) {
+        seen = is_pair(PG_A, 347, 179);
+    }
+}
+static void reset_a_half(int t) {
+    if (t == 25) {
+        set_pair(PG_A, 512, 179);
+    }
+    if (t == 45) {
+        seen = is_pair(PG_A, 347, 179);
+    }
+}
+static void a_499_at_off(int t) {
+    if (t == 25) {
+        REG(PG_A, 0x148) = 499;
+    }
+}
+static void a_neutral_at_off(int t) {
+    if (t == 25) {
+        set_pair(PG_A, 512, 512);
+    }
+}
+static void a_half_reset_at_off(int t) {
+    if (t == 25) {
+        set_pair(PG_A, 512, 179);
+    }
+}
+/* Asleep from the OFF at 25 until 125 (5 seconds). */
+static void asleep_5s(int t) {
+    if (t == 25) {
+        set_power(0);
+        count_a = maps_total;
+        count_b = vblanks;
+    }
+    if (t == 125) {
+        seen = is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179) && g_restore_pending;
+        count_a = maps_total - count_a;
+        count_b = vblanks - count_b;
+        set_power(1);
+    }
+    if (t == 146) {
+        seen = seen && is_pair(PG_A, 500, 400) && is_pair(PG_B, 512, 512) && !g_restore_pending;
+        maps_total = 0;
+    }
+}
+static void asleep_then_on(int t) {
+    if (t == 25) {
+        set_power(0);
+    }
+    if (t == 50) {
+        seen = g_restore_pending;
+        vitawarmSetEnabled(1);
+    }
+    if (t == 60) {
+        set_power(1);
+        seen = seen && !g_restore_pending;
+    }
+    if (t == 90) {
+        seen = seen && is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179) && reapply_lines == 0;
+        vitawarmSetKelvin(1900);
+    }
+    if (t == 95) {
+        seen = seen && is_pair(PG_A, 266, 0) && is_pair(PG_B, 266, 0);
+        vitawarmSetEnabled(0);
+    }
+}
+static void asleep_foreign_before_wake(int t) {
+    if (t == 25) {
+        set_power(0);
+    }
+    if (t == 50) {
+        set_pair(PG_A, 400, 300);
+        set_power(1);
+    }
+    if (t == 65) {
+        seen = !g_restore_pending;
+        maps_total = 0;
+    }
+}
+static void asleep_at_stop(int t) {
+    if (t == 25) {
+        set_power(0);
+    }
+    if (t == 27) {
+        set_power(1);
+    }
+}
+static void colors_then_off(int t) {
+    static const int kelvin[4] = {1900, 6300, 0, 1900};
+    if (t >= 10 && t < 14) {
+        vitawarmSetKelvin(kelvin[t - 10]);
+    }
+}
 static void plane_a_stuck_60s(int t) {
     if (t == 5) {
         vitawarmSetEnabled(1);
@@ -354,6 +543,16 @@ static void power_off_in_first_vblank(int n) {
 static void power_off_in_third_vblank(int n) {
     if (n == 3) {
         set_power(0);
+    }
+}
+static void a_499_in_third_vblank(int n) {
+    if (n == 3) {
+        REG(PG_A, 0x148) = 499;
+    }
+}
+static void a_half_reset_in_third_vblank(int n) {
+    if (n == 3) {
+        set_pair(PG_A, 512, 179);
     }
 }
 static void kelvin_6300_before_b(int n) {
@@ -411,115 +610,263 @@ static void test_filter(void) {
 
     reset();
     set_power(0);
-    apply_both();
+    apply_both(1);
     PASS(is_pair(PG_A, 512, 512) && is_pair(PG_B, 512, 512), "No write when the display is already off");
 
     reset();
     REG(PG_A, 0x100) = 0;
     REG(PG_B, 0x13C) = 1;
-    apply_both();
+    apply_both(1);
     PASS(is_pair(PG_A, 512, 512) && is_pair(PG_B, 512, 512), "No write to an inactive plane or unexpected matrix");
 
     reset();
+    own(0, 512, 512);
     set_pair(PG_A, 499, 179);
-    restore_plane(PLANE_A);
-    PASS(is_pair(PG_A, 499, 512), "A foreign value already present before the restore read is left alone");
+    PASS(restore_plane(0) == VW_RESTORE_YIELDED && is_pair(PG_A, 499, 179) && !g_planes[0].owned && maps_open == 0,
+         "A foreign gain already present before the restore read makes the plane yield, and neither gain is written");
 
     reset();
     g_enabled = 1;
     on_vblank = kelvin_6300_before_b;
-    apply_both();
+    apply_both(1);
     KNOWN(is_pair(PG_A, 347, 179) && is_pair(PG_B, 495, 500),
           "A color change between planes leaves A and B mismatched for one pass");
     on_vblank = 0;
     PASS(g_dirty == 1, "That color change stays queued for the next pass");
     g_dirty = 0;
-    apply_both();
+    apply_both(1);
     PASS(is_pair(PG_A, 495, 500) && is_pair(PG_B, 495, 500), "The next pass brings both planes to the new color");
 }
 
+static int restore_result;
+static void apply_op(int idx) { apply_plane(idx, 1); }
+static void restore_op(int idx) { restore_result = restore_plane(idx); }
+
 /* Runs one plane operation, changing hardware state during its vblank wait. */
-static int plane_after(void (*op)(uint32_t), void (*change)(int), uint32_t g, uint32_t b) {
+static int plane_after(void (*op)(int), void (*change)(int), uint32_t g, uint32_t b) {
     reset();
     set_pair(PG_A, g, b);
+    if (op == restore_op) {
+        own(0, 512, 512);
+    }
     on_vblank = change;
-    op(PLANE_A);
+    op(0);
     return vblanks == 1 && maps_open == 0;
 }
-static void apply_op(uint32_t pa) { apply_plane(pa); }
 
 static void test_write_recheck(void) {
     PASS(plane_after(apply_op, 0, 512, 512) && is_pair(PG_A, 347, 179), "H2: apply writes when nothing changes during the wait");
-    PASS(plane_after(restore_plane, 0, 347, 179) && is_pair(PG_A, 512, 512),
+    PASS(plane_after(restore_op, 0, 347, 179) && is_pair(PG_A, 512, 512),
          "H2: restore writes when nothing changes during the wait");
 
     PASS(plane_after(apply_op, power_off_in_vblank, 512, 512) && !display_ready() && is_pair(PG_A, 512, 512),
          "H2: apply does not write after power-off during the vblank wait");
-    PASS(plane_after(restore_plane, power_off_in_vblank, 347, 179) && !display_ready() && is_pair(PG_A, 347, 179),
+    PASS(plane_after(restore_op, power_off_in_vblank, 347, 179) && restore_result == VW_RESTORE_PENDING && !display_ready() && is_pair(PG_A, 347, 179),
          "H2: restore does not write after power-off during the vblank wait");
 
     PASS(plane_after(apply_op, plane_a_off_in_vblank, 512, 512) && is_pair(PG_A, 512, 512),
          "H2: apply does not write if the plane turns off during the wait");
-    PASS(plane_after(restore_plane, plane_a_off_in_vblank, 347, 179) && is_pair(PG_A, 347, 179),
+    PASS(plane_after(restore_op, plane_a_off_in_vblank, 347, 179) && restore_result == VW_RESTORE_PENDING && is_pair(PG_A, 347, 179),
          "H2: restore does not write if the plane turns off during the wait");
 
     PASS(plane_after(apply_op, blue_499_in_vblank, 512, 512) && is_pair(PG_A, 512, 499),
          "H2: apply keeps a blue 499 written by another writer during the wait");
     PASS(plane_after(apply_op, green_499_in_vblank, 512, 512) && is_pair(PG_A, 499, 512),
          "H2: apply keeps a green 499 written by another writer during the wait");
-    PASS(plane_after(restore_plane, green_499_in_vblank, 347, 179) && is_pair(PG_A, 499, 179),
+    PASS(plane_after(restore_op, green_499_in_vblank, 347, 179) && restore_result == VW_RESTORE_YIELDED && is_pair(PG_A, 499, 179),
          "Ownership: green 499 written during the restore wait is not overwritten");
-    PASS(plane_after(restore_plane, blue_499_in_vblank, 347, 179) && is_pair(PG_A, 347, 499),
+    PASS(plane_after(restore_op, blue_499_in_vblank, 347, 179) && restore_result == VW_RESTORE_YIELDED && is_pair(PG_A, 347, 499),
          "Ownership: blue 499 written during the restore wait is not overwritten");
 
     PASS(plane_after(apply_op, red_400_in_vblank, 512, 512) && is_pair(PG_A, 512, 512) &&
-             plane_after(restore_plane, red_400_in_vblank, 347, 179) && is_pair(PG_A, 347, 179) &&
+             plane_after(restore_op, red_400_in_vblank, 347, 179) && is_pair(PG_A, 347, 179) &&
              plane_after(apply_op, coeff_in_vblank, 512, 512) && is_pair(PG_A, 512, 512) &&
-             plane_after(restore_plane, coeff_in_vblank, 347, 179) && is_pair(PG_A, 347, 179),
+             plane_after(restore_op, coeff_in_vblank, 347, 179) && is_pair(PG_A, 347, 179),
          "H2: a red-gain or off-diagonal change during the wait blocks apply and restore");
 
     reset();
     REG(PG_A, 0x138) = 400;
-    apply_plane(PLANE_A);
+    apply_plane(0, 1);
     PASS(is_pair(PG_A, 512, 512) && vblanks == 0 && maps_open == 0, "An unexpected red gain (400) blocks a write");
 
     reset();
     on_vblank = power_off_in_first_vblank;
     tinted_ok = quiet_when_healthy = 0;
     run_worker(on_with_power_dip);
-    PASS(tinted_ok && quiet_when_healthy && reapply_lines == 1 && maps_open == 0,
+    PASS(tinted_ok && quiet_when_healthy && reapply_lines == 1 && maps_open == 0 && !g_planes[0].owned,
          "H2: an ON skipped by a power dip does not spin, and one watchdog pass applies it after wake");
 }
 
-static void test_filter_known_bugs(void) {
+/* Both planes hold their originals and nothing is owned, waiting, or still mapped. */
+static int settled(uint32_t ag, uint32_t ab, uint32_t bg, uint32_t bb) {
+    return is_pair(PG_A, ag, ab) && is_pair(PG_B, bg, bb) && !g_planes[0].owned && !g_planes[1].owned &&
+           !g_restore_pending && maps_open == 0;
+}
+
+static void test_off_retry(void) {
     reset();
     run_worker(asleep_at_off);
-    KNOWN(is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179) && vitawarmGetEnabled() == 0,
-          "H1: display asleep at OFF leaves both planes tinted after wake, with no retry");
+    PASS(settled(512, 512, 512, 512) && pending_lines == 1 && done_lines == 1,
+         "H1: display asleep at OFF is retried after wake and restores both planes");
 
     reset();
     run_worker(plane_b_inactive_at_off);
-    KNOWN(is_pair(PG_A, 512, 512) && is_pair(PG_B, 347, 179) && vitawarmGetEnabled() == 0,
-          "H1: plane B inactive at OFF leaves plane B tinted, with no retry");
+    PASS(settled(512, 512, 512, 512) && pending_lines == 1 && done_lines == 1,
+         "H1: plane B inactive at OFF is retried and restored once it is active again");
+
+    reset();
+    set_pair(PG_A, 500, 400);
+    own(0, 500, 400);
+    own(1, 512, 512);
+    set_pair(PG_A, 347, 179);
+    set_pair(PG_B, 347, 179);
+    REG(PG_B, 0x100) = 0;
+    restore_both();
+    PASS(is_pair(PG_A, 500, 400) && is_pair(PG_B, 347, 179) && !g_planes[0].owned && g_planes[1].owned && g_restore_pending,
+         "H1: an inactive plane B does not delay plane A and stays pending");
+    REG(PG_B, 0x100) = 1;
+    REG(PG_A, 0x100) = 0;
+    own(0, 512, 512);
+    restore_both();
+    PASS(is_pair(PG_B, 512, 512) && g_planes[0].owned && !g_planes[1].owned && g_restore_pending,
+         "H1: an inactive plane A does not delay plane B and stays pending");
 
     reset();
     on_vblank = power_off_in_third_vblank;
     run_worker(off_with_power_dip);
-    KNOWN(is_pair(PG_A, 347, 179) && is_pair(PG_B, 347, 179) && vitawarmGetEnabled() == 0 && maps_open == 0,
-          "H1: an OFF skipped by a power-off during the vblank wait is not retried after wake");
+    PASS(settled(512, 512, 512, 512) && pending_lines == 1 && done_lines == 1,
+         "H1: an OFF skipped by a power-off during the vblank wait is retried after wake");
 
+    reset();
+    set_pair(PG_A, 500, 400);
+    seen = 0;
+    run_script(asleep_5s, 25, 400);
+    PASS(seen && settled(500, 400, 512, 512), "H1: OFF stays pending for 5 seconds of sleep, then restores the exact originals");
+    PASS(count_a >= 10 && count_a <= 36 && count_b == 0,
+         "H1: retries run about once per second while asleep and never wait for vblank");
+    PASS(maps_total == 0, "H1: retries stop completely after the restore");
+
+    reset();
+    set_pair(PG_A, 500, 400);
+    seen = 0;
+    run_script(asleep_then_on, 25, 140);
+    PASS(seen && settled(500, 400, 512, 512),
+         "H1: ON during a pending OFF cancels it, and a later OFF still restores the first originals");
+
+    reset();
+    set_pair(PG_A, 500, 400);
+    run_script(asleep_at_stop, 25, 28);
+    PASS(settled(500, 400, 512, 512), "H1: stopping the worker makes one last attempt at a pending OFF");
+
+    reset();
+    own(0, 512, 512);
+    set_pair(PG_A, 347, 179);
+    set_power(0);
+    module_start(0, 0);
+    PASS(!g_planes[0].owned && !g_restore_pending, "Plugin start clears the saved plane state");
+    module_stop(0, 0);
+}
+
+static void test_ownership(void) {
     reset();
     set_pair(PG_A, 500, 512);
     set_pair(PG_B, 500, 512);
     tinted_ok = 0;
     run_worker(on_off);
-    KNOWN(tinted_ok && is_pair(PG_A, 512, 512) && is_pair(PG_B, 512, 512),
-          "Ownership: green 500 before ON becomes 512 after OFF, not 500");
+    PASS(tinted_ok && settled(500, 512, 500, 512), "Ownership: green 500 before ON is 500 again after OFF");
+
+    reset();
+    set_pair(PG_A, 0xABC00300u, 400);
+    tinted_ok = 0;
+    run_worker(on_off);
+    PASS(tinted_ok && settled(0xABC00300u, 400, 512, 512), "Ownership: originals outside the color table are restored exactly");
 
     reset();
     run_worker(plane_b_never_tinted);
-    KNOWN(is_pair(PG_B, 512, 499), "Ownership: a never-tinted 210/499 plane becomes 512/499 after OFF");
+    PASS(settled(512, 512, 210, 499), "Ownership: a never-tinted 210/499 plane is left alone at OFF");
 
+    reset();
+    set_pair(PG_A, 500, 512);
+    run_script(colors_then_off, 20, 60);
+    PASS(settled(500, 512, 512, 512), "Ownership: several color changes keep the first originals");
+
+    reset();
+    seen = 0;
+    run_script(foreign_a_400_300, 0, 119);
+    PASS(seen && yield_lines == 1 && reapply_lines == 1 && settled(400, 300, 512, 512),
+         "Ownership: the watchdog yields to another writer once, stays quiet, and stopping leaves its gains alone");
+
+    reset();
+    seen = 0;
+    run_script(foreign_a_then_reset_b, 0, 119);
+    PASS(seen && yield_lines == 1 && reapply_lines == 2, "Ownership: plane B is still reapplied while plane A is yielded");
+
+    reset();
+    seen = count_a = 0;
+    run_script(foreign_a_then_toggle, 120, 160);
+    PASS(seen && count_a && settled(400, 300, 512, 512),
+         "Ownership: OFF then ON tints a yielded plane again, and OFF returns the other writer's gains");
+
+    reset();
+    seen = count_a = 0;
+    run_script(foreign_a_then_color, 130, 160);
+    PASS(seen && count_a && settled(400, 300, 512, 512),
+         "Ownership: a color change tints a yielded plane again, and OFF returns the other writer's gains");
+
+    reset();
+    seen = 0;
+    run_script(foreign_a_color_first, 30, 60);
+    PASS(seen && yield_lines == 0 && settled(400, 512, 512, 512),
+         "Ownership: a color change saves only the gain another writer changed, never VitaWarm's own tint");
+
+    reset();
+    set_pair(PG_A, 500, 400);
+    seen = 0;
+    run_script(reset_a_neutral, 50, 80);
+    PASS(seen && reapply_lines == 1 && yield_lines == 0 && settled(500, 400, 512, 512),
+         "Watchdog: a reset to neutral is reapplied and keeps the originals");
+    reset();
+    set_pair(PG_A, 500, 400);
+    seen = 0;
+    run_script(reset_a_base, 50, 80);
+    PASS(seen && reapply_lines == 1 && yield_lines == 0 && settled(500, 400, 512, 512),
+         "Watchdog: a reset to the originals is reapplied and keeps them");
+    reset();
+    seen = 0;
+    run_script(reset_a_half, 50, 80);
+    PASS(seen && reapply_lines == 1 && yield_lines == 0 && settled(512, 512, 512, 512),
+         "Watchdog: a reset caught halfway is reapplied, not treated as another writer");
+
+    reset();
+    run_script(a_499_at_off, 25, 80);
+    PASS(settled(499, 179, 512, 512) && yield_lines == 1 && pending_lines == 0 && vblanks == 4,
+         "Ownership: another writer's 499 before OFF is kept, with no retry");
+    reset();
+    on_vblank = a_499_in_third_vblank;
+    run_script(0, 25, 80);
+    PASS(settled(499, 179, 512, 512) && yield_lines == 1 && pending_lines == 0 && vblanks == 4,
+         "Ownership: another writer's 499 during the OFF wait is kept, with no retry");
+    reset();
+    seen = 0;
+    run_script(asleep_foreign_before_wake, 25, 120);
+    PASS(seen && settled(400, 300, 512, 512) && yield_lines == 1 && maps_total == 0,
+         "Ownership: a pending OFF yields if another writer changes the plane before wake");
+
+    reset();
+    set_pair(PG_A, 500, 400);
+    run_script(a_neutral_at_off, 25, 80);
+    PASS(settled(512, 512, 512, 512) && yield_lines == 0, "OFF accepts a plane the system already reset to neutral");
+    reset();
+    run_script(a_half_reset_at_off, 25, 80);
+    PASS(settled(512, 512, 512, 512) && yield_lines == 0, "OFF finishes a reset caught halfway");
+    reset();
+    on_vblank = a_half_reset_in_third_vblank;
+    run_script(0, 25, 80);
+    PASS(settled(512, 512, 512, 512) && yield_lines == 0 && pending_lines == 1 && done_lines == 1,
+         "OFF retries when a reset is caught halfway during the wait");
+}
+
+static void test_filter_known_bugs(void) {
     reset();
     run_worker(plane_a_stuck_60s);
     KNOWN(reapply_lines == 60 && reapply_bytes == 60 * 44,
@@ -649,6 +996,8 @@ int main(void) {
     test_settings();
     test_filter();
     test_write_recheck();
+    test_off_retry();
+    test_ownership();
     test_filter_known_bugs();
     test_lcd();
     test_lifecycle_known_bugs();

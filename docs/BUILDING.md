@@ -31,7 +31,7 @@ cmake --build kernel/build
 
 Output:
 
-- `kernel/build/VitaWarm-v1.5.1.skprx`
+- `kernel/build/VitaWarm-v1.5.2.skprx`
 - `kernel/build/libVitaWarmKernel_stub.a`, the import library that the menu plugin links against. VitaSDK generates it from `kernel/exports.yml`.
 
 A copy of the import library is committed in `menu/lib/`. Replace it only when the kernel exports change:

@@ -9,7 +9,7 @@ CC=clang tests/host/run_tests.sh
 
 ## How they work
 
-`run_tests.sh` compiles the real `kernel/src/vitawarm_v1_5_1.c` for the computer it runs on. It copies the source to a temporary folder without its 10 ARM memory-barrier lines (`asm volatile`). `test_v1_5.c` then runs the plugin's own functions against mocked display registers, system calls, and taiHEN calls. The repository source is not changed, and the temporary folder is deleted afterwards.
+`run_tests.sh` compiles the real `kernel/src/vitawarm_v1_5_2.c` for the computer it runs on. It copies the source to a temporary folder without its 10 ARM memory-barrier lines (`asm volatile`). `test_v1_5.c` then runs the plugin's own functions against mocked display registers, system calls, and taiHEN calls. The repository source is not changed, and the temporary folder is deleted afterwards.
 
 These tests check logic only. They do not prove anything about real hardware timing, register behavior, or safety on a console.
 
@@ -31,14 +31,14 @@ A run with only `[PASS]` and `[KNOWN-V1.5-BUG]` lines exits with `0`.
 - Normal ON and OFF at 2700K, stopping while ON, and the watchdog.
 - No writes when the display is already off, a plane is inactive, or red gain is not `512`.
 - Fixed in v1.5.1 (H2): no writes when the display powers off, the plane changes, or another writer changes green or blue during the vblank wait. No mapped page is left open, and a skipped ON is applied by the watchdog.
+- Fixed in v1.5.2 (H1): an OFF that cannot finish because the display is asleep or a plane is inactive stays pending and is retried about once per second until it is done.
+- Fixed in v1.5.2 (ownership): OFF restores each plane's exact original gains, never touches a plane VitaWarm did not tint, and leaves a plane alone if another writer has changed it. The watchdog still reapplies the tint after a system reset.
 - The LCD startup checks, idle-dim protection, max-brightness hook, and clean unload.
 
 ## Known v1.5 bugs
 
 | Area | Baseline |
 |---|---|
-| H1: sticky tint | If the display is asleep or a plane is inactive at the moment of OFF, the tint stays and there is no retry. Since v1.5.1 the same applies when OFF is skipped because the display powers off during the vblank wait. |
-| Ownership | Original gains are not saved. A green gain of `500` before ON comes back as `512`, and a never-tinted `210/499` plane becomes `512/499`. |
 | M1: unload | `module_stop` returns `0` when the worker wait times out. |
 | Startup failure | `module_start` returns `0` when the worker cannot be created or started. |
 | M2: null reference | The brightness hook crashes if its hook reference is null. |

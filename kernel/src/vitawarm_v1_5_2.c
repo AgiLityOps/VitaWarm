@@ -26,7 +26,7 @@ int module_get_offset(SceUID pid, SceUID modid, int segidx, size_t offset, uintp
 #define VW_LUT_COUNT 26
 #define VW_LUT_DEFAULT 7
 #define VW_LOG_DIR "ux0:data/VitaWarm"
-#define VW_LOG "ux0:data/VitaWarm/vitawarm_v1_5_1.txt"
+#define VW_LOG "ux0:data/VitaWarm/vitawarm_v1_5_2.txt"
 #define VW_LCD_LOG_ATTEMPTS 30
 
 /* Index 0 is Red Light. Indices 1..25 are 1500K..6300K. Default index 7 is 2700K. */
@@ -50,6 +50,26 @@ static volatile int g_kelvin = 2700;
 static volatile uint32_t g_green = 0x15Bu;
 static volatile uint32_t g_blue = 0x0B3u;
 static volatile int g_dirty;
+
+/*
+ * Write state for one display plane, used only by the worker thread. While the filter is
+ * off, an owned plane is one that still has to be restored.
+ */
+typedef struct {
+    int owned;       /* VitaWarm's gains were written and not restored or replaced yet */
+    int yielded;     /* another writer took the plane; skip it until the next ON, OFF, or color change */
+    uint32_t base_g; /* gains found before the first write; OFF puts these back */
+    uint32_t base_b;
+    uint32_t last_g; /* gains VitaWarm wrote last */
+    uint32_t last_b;
+} PlaneState;
+
+enum { VW_RESTORE_DONE, VW_RESTORE_PENDING, VW_RESTORE_YIELDED };
+
+static const uint32_t k_plane_pa[2] = {0xE5020000u, 0xE5021000u};
+static PlaneState g_planes[2];
+static volatile int g_restore_pending;
+
 static SceUID g_thread = -1;
 static int g_last_err;
 static int g_lcd_logged;
@@ -476,11 +496,12 @@ static int load32(const volatile uint32_t *page, uint32_t off, const uint32_t *a
     return 0;
 }
 
-static int store_148(volatile uint32_t *page, uint32_t value) __attribute__((noinline));
-static int store_158(volatile uint32_t *page, uint32_t value) __attribute__((noinline));
+/* Only table values, neutral, and the plane's own saved gain can be written. */
+static int store_148(volatile uint32_t *page, uint32_t value, uint32_t base) __attribute__((noinline));
+static int store_158(volatile uint32_t *page, uint32_t value, uint32_t base) __attribute__((noinline));
 
-static int store_148(volatile uint32_t *page, uint32_t value) {
-    if (page == 0 || !value_ok(value)) {
+static int store_148(volatile uint32_t *page, uint32_t value, uint32_t base) {
+    if (page == 0 || (!value_ok(value) && value != base)) {
         return -47;
     }
     asm volatile("dmb sy" ::: "memory");
@@ -491,8 +512,8 @@ static int store_148(volatile uint32_t *page, uint32_t value) {
     return 0;
 }
 
-static int store_158(volatile uint32_t *page, uint32_t value) {
-    if (page == 0 || !value_ok(value)) {
+static int store_158(volatile uint32_t *page, uint32_t value, uint32_t base) {
+    if (page == 0 || (!value_ok(value) && value != base)) {
         return -47;
     }
     asm volatile("dmb sy" ::: "memory");
@@ -612,36 +633,82 @@ static int load_gains(const volatile uint32_t *page, uint32_t *g, uint32_t *b) {
 }
 
 /*
- * Waits for vblank, then returns 1 only if the display is still ready, the plane is
- * still safe, and both gains still hold their pre-wait values. The display check comes
- * first, so the plane is not read again if the display has already powered off.
+ * Waits for vblank, then reads both gains again. Returns a negative value if the display or
+ * plane is no longer usable, 0 if either gain changed during the wait, and 1 if a write can
+ * go ahead. The gains are valid for 0 and 1. The display check comes first, so the plane is
+ * not read again if the display has already powered off.
  */
 static int wait_and_recheck(volatile uint32_t *page, uint32_t *g, uint32_t *b) {
-    uint32_t g_now = 0;
-    uint32_t b_now = 0;
-    if (!load_gains(page, g, b) || ksceDisplayWaitVblankStart() < 0) {
-        return 0;
+    uint32_t g_before = 0;
+    uint32_t b_before = 0;
+    if (!load_gains(page, &g_before, &b_before) || ksceDisplayWaitVblankStart() < 0) {
+        return -1;
     }
-    return display_ready() && plane_safe(page) && load_gains(page, &g_now, &b_now) && g_now == *g && b_now == *b;
+    if (!display_ready() || !plane_safe(page) || !load_gains(page, g, b)) {
+        return -1;
+    }
+    return *g == g_before && *b == b_before;
 }
 
-static int apply_plane(uint32_t pa) {
+/*
+ * A gain that is not VitaWarm's last value, the saved original, or neutral came from another
+ * writer. Each gain is checked separately, so a system reset caught halfway is not foreign.
+ */
+static int foreign(uint32_t value, uint32_t last, uint32_t base) {
+    return value != last && value != base && value != VW_IDENTITY;
+}
+
+static void log_yield(int idx) {
+    log_line(idx ? "YIELD B\n" : "YIELD A\n");
+}
+
+/*
+ * Tints one plane. The first write saves the gains it replaces, and later writes keep them.
+ * If another writer has changed an owned plane, a watchdog pass (user_request 0) gives the
+ * plane up. A user request tints it and saves the other writer's gains as the new original.
+ */
+static int apply_plane(int idx, int user_request) {
+    PlaneState *s = &g_planes[idx];
     SceUID uid = -1;
     void *page = 0;
     uint32_t g = 0;
     uint32_t b = 0;
-    int rc = map_page(pa, &uid, &page);
+    uint32_t target_g;
+    uint32_t target_b;
+    int rc;
+    if (s->yielded) {
+        return 0;
+    }
+    rc = map_page(k_plane_pa[idx], &uid, &page);
     if (rc < 0) {
         log_err(rc);
         return rc;
     }
-    if (!plane_safe((volatile uint32_t *)page) || !wait_and_recheck((volatile uint32_t *)page, &g, &b)) {
+    if (!plane_safe((volatile uint32_t *)page) || wait_and_recheck((volatile uint32_t *)page, &g, &b) != 1) {
         unmap_page(uid);
         return 0;
     }
-    rc = store_148((volatile uint32_t *)page, g_green);
+    if (s->owned && !user_request && (foreign(g, s->last_g, s->base_g) || foreign(b, s->last_b, s->base_b))) {
+        s->owned = 0;
+        s->yielded = 1;
+        unmap_page(uid);
+        log_yield(idx);
+        return 0;
+    }
+    if (!s->owned || foreign(g, s->last_g, s->base_g)) {
+        s->base_g = g;
+    }
+    if (!s->owned || foreign(b, s->last_b, s->base_b)) {
+        s->base_b = b;
+    }
+    target_g = g_green;
+    target_b = g_blue;
+    s->last_g = target_g;
+    s->last_b = target_b;
+    s->owned = 1;
+    rc = store_148((volatile uint32_t *)page, target_g, s->base_g);
     if (rc == 0) {
-        rc = store_158((volatile uint32_t *)page, g_blue);
+        rc = store_158((volatile uint32_t *)page, target_b, s->base_b);
     }
     unmap_page(uid);
     if (rc < 0) {
@@ -652,47 +719,78 @@ static int apply_plane(uint32_t pa) {
     return rc;
 }
 
-static void apply_both(void) {
+static void apply_both(int user_request) {
     if (!display_ready()) {
         return;
     }
-    apply_plane(0xE5020000u);
+    apply_plane(0, user_request);
     if (!display_ready()) {
         return;
     }
-    apply_plane(0xE5021000u);
+    apply_plane(1, user_request);
 }
 
-static void restore_plane(uint32_t pa) {
+/* Puts the saved gains back on an owned plane. Never touches a plane VitaWarm does not own. */
+static int restore_plane(int idx) {
+    PlaneState *s = &g_planes[idx];
     SceUID uid = -1;
     void *page = 0;
     uint32_t g = 0;
     uint32_t b = 0;
+    int same;
     int rc;
-    if (!display_ready()) {
-        return;
+    if (!s->owned) {
+        return VW_RESTORE_DONE;
     }
-    rc = map_page(pa, &uid, &page);
+    if (!display_ready()) {
+        return VW_RESTORE_PENDING;
+    }
+    rc = map_page(k_plane_pa[idx], &uid, &page);
     if (rc < 0) {
         log_err(rc);
-        return;
+        return VW_RESTORE_PENDING;
     }
-    if (!plane_safe((volatile uint32_t *)page) || !wait_and_recheck((volatile uint32_t *)page, &g, &b)) {
+    same = plane_safe((volatile uint32_t *)page) ? wait_and_recheck((volatile uint32_t *)page, &g, &b) : -1;
+    if (same < 0) {
         unmap_page(uid);
-        return;
+        return VW_RESTORE_PENDING;
     }
-    if (lut_green_ok(g)) {
-        store_148((volatile uint32_t *)page, VW_IDENTITY);
+    if (foreign(g, s->last_g, s->base_g) || foreign(b, s->last_b, s->base_b)) {
+        s->owned = 0;
+        unmap_page(uid);
+        log_yield(idx);
+        return VW_RESTORE_YIELDED;
     }
-    if (lut_blue_ok(b)) {
-        store_158((volatile uint32_t *)page, VW_IDENTITY);
+    if (g == s->last_g || b == s->last_b) {
+        if (!same || store_148((volatile uint32_t *)page, s->base_g, s->base_g) < 0 ||
+            store_158((volatile uint32_t *)page, s->base_b, s->base_b) < 0) {
+            unmap_page(uid);
+            return VW_RESTORE_PENDING;
+        }
     }
+    /* Otherwise the system already reset both gains, so there is nothing to put back. */
+    s->owned = 0;
     unmap_page(uid);
+    return VW_RESTORE_DONE;
 }
 
 static void restore_both(void) {
-    restore_plane(0xE5020000u);
-    restore_plane(0xE5021000u);
+    int a = restore_plane(0);
+    int b = restore_plane(1);
+    g_restore_pending = a == VW_RESTORE_PENDING || b == VW_RESTORE_PENDING;
+}
+
+static void clear_yielded(void) {
+    g_planes[0].yielded = 0;
+    g_planes[1].yielded = 0;
+}
+
+static void turn_off(void) {
+    g_enabled = 0;
+    g_dirty = 0;
+    clear_yielded();
+    restore_both();
+    log_line(g_restore_pending ? "OFF pending\n" : "OFF\n");
 }
 
 static void watchdog(void) {
@@ -703,14 +801,15 @@ static void watchdog(void) {
     if (!display_ready()) {
         return;
     }
-    if (read_pair(0xE5020000u, &a148, &a158) < 0 || read_pair(0xE5021000u, &b148, &b158) < 0) {
+    if (read_pair(k_plane_pa[0], &a148, &a158) < 0 || read_pair(k_plane_pa[1], &b148, &b158) < 0) {
         return;
     }
-    if (a148 == g_green && a158 == g_blue && b148 == g_green && b158 == g_blue) {
+    if ((g_planes[0].yielded || (a148 == g_green && a158 == g_blue)) &&
+        (g_planes[1].yielded || (b148 == g_green && b158 == g_blue))) {
         return;
     }
     log_reapply(a148, a158, b148, b158);
-    apply_both();
+    apply_both(0);
 }
 
 static int tint_thread(SceSize args, void *argp) {
@@ -722,17 +821,17 @@ static int tint_thread(SceSize args, void *argp) {
             if (g_target_enabled) {
                 g_enabled = 1;
                 g_dirty = 0;
-                apply_both();
+                g_restore_pending = 0;
+                clear_yielded();
+                apply_both(1);
                 log_line("ON\n");
             } else {
-                g_enabled = 0;
-                g_dirty = 0;
-                restore_both();
-                log_line("OFF\n");
+                turn_off();
             }
         } else if (g_dirty && g_enabled) {
             g_dirty = 0;
-            apply_both();
+            clear_yielded();
+            apply_both(1);
         }
         tick++;
         if (!g_lcd_logged && (tick % 20u) == 0u) {
@@ -747,13 +846,16 @@ static int tint_thread(SceSize args, void *argp) {
         }
         if (g_enabled && (tick % 20u) == 0u) {
             watchdog();
+        } else if (g_restore_pending && (tick % 20u) == 0u) {
+            restore_both();
+            if (!g_restore_pending) {
+                log_line("OFF done\n");
+            }
         }
         ksceKernelDelayThread(50000);
     }
-    if (g_enabled) {
-        g_enabled = 0;
-        restore_both();
-        log_line("OFF\n");
+    if (g_enabled || g_restore_pending) {
+        turn_off();
     }
     return 0;
 }
@@ -768,6 +870,8 @@ int module_start(SceSize args, const void *argp) {
     g_green = k_lut_green[VW_LUT_DEFAULT];
     g_blue = k_lut_blue[VW_LUT_DEFAULT];
     g_dirty = 0;
+    zero_bytes(g_planes, sizeof(g_planes));
+    g_restore_pending = 0;
     g_lcd_logged = 0;
     g_lcd_log_attempts = 0;
     vitawarm_lcd_init();
